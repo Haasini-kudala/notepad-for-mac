@@ -6,6 +6,35 @@
 #import "NotepadSettings.h"
 #import "SessionStore.h"
 #import "TabStrip.h"
+#include <math.h>
+
+static CGFloat LinearColorComponent(CGFloat component) {
+    return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4);
+}
+
+static CGFloat ColorLuminance(NSColor *color) {
+    NSColor *rgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return 0.2126 * LinearColorComponent(rgb.redComponent) +
+           0.7152 * LinearColorComponent(rgb.greenComponent) +
+           0.0722 * LinearColorComponent(rgb.blueComponent);
+}
+
+static NSColor *ReadableThemeInk(NSColor *ink, NSColor *canvas, CGFloat transparency) {
+    if (!ink) return nil;
+    return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        __block NSColor *matte;
+        [appearance performAsCurrentDrawingAppearance:^{
+            matte = [NSColor.windowBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        }];
+        NSColor *estimatedBackground = [canvas blendedColorWithFraction:transparency ofColor:matte ?: canvas] ?: canvas;
+        CGFloat backgroundLuminance = ColorLuminance(estimatedBackground);
+        CGFloat inkLuminance = ColorLuminance(ink);
+        CGFloat contrast = (MAX(backgroundLuminance, inkLuminance) + 0.05) /
+                           (MIN(backgroundLuminance, inkLuminance) + 0.05);
+        if (contrast >= 4.5) return ink;
+        return backgroundLuminance >= 0.18 ? NSColor.blackColor : NSColor.whiteColor;
+    }];
+}
 
 static NSUInteger SavedListLevel(NSDictionary *formatting) {
     id value = formatting[@"trailingListLevel"];
@@ -87,6 +116,8 @@ static NSDate *FileModificationDate(NSURL *url) {
                              SPUStandardUserDriverDelegate>
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) NSView *editorHost;
+@property (nonatomic, strong) NSVisualEffectView *editorMatte;
+@property (nonatomic, strong) NSBox *editorTint;
 @property (nonatomic, strong) NPTabStrip *tabStrip;
 @property (nonatomic, strong) NSBox *tabSeparator;
 @property (nonatomic, strong) NSLayoutConstraint *tabStripHeight;
@@ -103,6 +134,10 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic, strong) NSMenuItem *taskDivider;
 @property (nonatomic, strong) NSMenuItem *pasteMarkdownItem;
 @property (nonatomic) NPTheme theme;
+@property (nonatomic, strong) NSColor *customEditorBackground;
+@property (nonatomic, strong) NSColor *customEditorInk;
+@property (nonatomic, strong) NSColor *customEditorDisplayInk;
+@property (nonatomic) CGFloat customEditorTransparency;
 @property (nonatomic) CGFloat editorTextSize;
 @property (nonatomic) BOOL markdownEnabled;
 @property (nonatomic) BOOL checkboxesEnabled;
@@ -339,6 +374,18 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSInteger savedTheme = [defaults integerForKey:NPThemeDefaultsKey];
     self.theme = savedTheme >= NPThemeSystem && savedTheme <= NPThemePaper ? (NPTheme)savedTheme : NPThemeSystem;
+    BOOL customTheme = [defaults boolForKey:NPCustomThemeEnabledDefaultsKey];
+    NSColor *canvas = customTheme ? NPCustomThemeBackgroundColor(defaults) : nil;
+    NSColor *ink = customTheme ? NPCustomThemeTextColor(defaults) : nil;
+    CGFloat transparency = customTheme ? NPCustomThemeTransparency(defaults) : 0;
+    BOOL sameCanvas = self.customEditorBackground == canvas || [self.customEditorBackground isEqual:canvas];
+    BOOL sameInk = self.customEditorInk == ink || [self.customEditorInk isEqual:ink];
+    if (!sameCanvas || !sameInk || self.customEditorTransparency != transparency) {
+        self.customEditorBackground = canvas;
+        self.customEditorInk = ink;
+        self.customEditorTransparency = transparency;
+        self.customEditorDisplayInk = ReadableThemeInk(ink, canvas, transparency);
+    }
     self.editorTextSize = NPConstrainEditorTextSize([defaults doubleForKey:NPTextSizeDefaultsKey]);
     self.markdownEnabled = [defaults boolForKey:NPMarkdownDefaultsKey];
     self.checkboxesEnabled = [defaults boolForKey:NPCheckboxesDefaultsKey];
@@ -400,6 +447,30 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     return [NSColor colorWithSRGBRed:241.0 / 255.0 green:232.0 / 255.0 blue:211.0 / 255.0 alpha:1];
 }
 
+- (void)applyEditorBackdrop {
+    BOOL translucent = self.customEditorTransparency > 0;
+    self.editorMatte.hidden = !translucent;
+    self.editorTint.hidden = !translucent;
+    if (translucent) {
+        self.editorTint.fillColor = [self.customEditorBackground colorWithAlphaComponent:1 - self.customEditorTransparency];
+    }
+    if (self.window.opaque == translucent) {
+        self.window.opaque = !translucent;
+        self.window.backgroundColor = translucent ? NSColor.clearColor : NSColor.windowBackgroundColor;
+    }
+}
+
+- (void)applyEditorPalette:(NSScrollView *)scroll ink:(NSColor *)ink {
+    BOOL translucent = self.customEditorTransparency > 0;
+    NSColor *background = self.customEditorBackground ?: [self editorBackground];
+    NPLiveEditor *editor = (NPLiveEditor *)scroll.documentView;
+    scroll.backgroundColor = background;
+    scroll.drawsBackground = !translucent;
+    editor.backgroundColor = background;
+    editor.drawsBackground = !translucent;
+    [editor configureThemeTextColor:ink];
+}
+
 - (void)applyTheme {
     NSAppearanceName appearance = nil;
     if (self.theme == NPThemeLight || self.theme == NPThemePaper) appearance = NSAppearanceNameAqua;
@@ -408,9 +479,9 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 
     self.tabBarBackground.fillColor = [self toolbarBackground];
     NSColor *editorBackground = [self editorBackground];
+    [self applyEditorBackdrop];
     for (NSScrollView *scroll in self.editors.allValues) {
-        scroll.backgroundColor = editorBackground;
-        ((NSTextView *)scroll.documentView).backgroundColor = editorBackground;
+        [self applyEditorPalette:scroll ink:self.customEditorDisplayInk];
     }
     for (NPTab *tab in self.tabViews.allValues) {
         tab.selectedBackground = editorBackground;
@@ -487,6 +558,20 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     self.tabSeparatorHeight = [separator.heightAnchor constraintEqualToConstant:1];
     self.editorHost = [[NSView alloc] initWithFrame:NSZeroRect];
     self.editorHost.translatesAutoresizingMaskIntoConstraints = NO;
+    self.editorMatte = [[NSVisualEffectView alloc] initWithFrame:self.editorHost.bounds];
+    self.editorMatte.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    self.editorMatte.material = NSVisualEffectMaterialUnderWindowBackground;
+    self.editorMatte.state = NSVisualEffectStateActive;
+    self.editorTint = [[NSBox alloc] initWithFrame:self.editorHost.bounds];
+    self.editorTint.boxType = NSBoxCustom;
+    self.editorTint.borderWidth = 0;
+    self.editorTint.contentViewMargins = NSZeroSize;
+    for (NSView *surface in @[self.editorMatte, self.editorTint]) {
+        surface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        surface.accessibilityElement = NO;
+        [self.editorHost addSubview:surface];
+    }
+    [self applyEditorBackdrop];
     [root addSubview:strip];
     [root addSubview:separator];
     [root addSubview:self.editorHost];
@@ -697,6 +782,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [text loadDocument:document trailingBlock:trailingBlock listLevel:trailingListLevel];
     note.formatting = [text formattingSnapshot];
     scroll.documentView = text;
+    [self applyEditorPalette:scroll ink:self.customEditorDisplayInk];
     [self applyWrappingToEditor:scroll];
     [text setSelectedRange:note.selection];
     [text refreshTypingAttributes];

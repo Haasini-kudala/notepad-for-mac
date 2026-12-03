@@ -26,6 +26,7 @@ Notepad starts with plain text and the system appearance. Choose **Notepad → S
 - **Show tabs in a sidebar** lists tabs on the left. Turn it on in **Notepad → Settings… → Tabs & Drafts**. Notepad remembers your layout and keeps your open notes in order when you switch.
 - **Drag to reorder tabs** lets you drag note tabs by their titles. Find it in **Notepad → Settings… → Tabs & Drafts**. It is off by default, and Notepad remembers the order with your drafts.
 - **Appearance** offers System, Light, Dark, and Paper themes, with font and text-size controls.
+- **Custom Theme** in **Settings → Appearance** lets you set editor background and text colors and choose matte transparency. It starts off. Notepad remembers your choices and uses a contrasting text color when the selected colors are too similar.
 
 File opening and saving, Find, and separate undo history for each tab are available in the plain editor. Drafts and their saved formatting remain available when optional tools are off.
 
