@@ -47,7 +47,7 @@ Document where to find the setting and what changes when it is enabled.
 | Path | Purpose |
 | --- | --- |
 | `Sources/main.m` | App lifecycle, window, tabs, menus, and file operations |
-| `Sources/NotepadSettings.*` | Settings window and preference defaults |
+| `Sources/NotepadSettings.*` | Settings tab, categories, and preference defaults |
 | `Sources/LiveEditor.*` | Native editor, typing shortcuts, formatting, list layout, and undo integration |
 | `Sources/LiveFormatting.*` | Semantic formatting attributes and draft snapshots |
 | `Sources/LiveMarkdown.*` | Supported Markdown import, export, and inline matching |

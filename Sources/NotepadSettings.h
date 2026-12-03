@@ -29,12 +29,13 @@ extern NSString *const NPSpellCheckDefaultsKey;
 
 void NPRegisterSettingsDefaults(NSUserDefaults *defaults);
 
-@interface NPSettingsWindowController : NSWindowController
+@interface NPSettingsViewController : NSViewController
 - (instancetype)initWithDefaults:(NSUserDefaults *)defaults
                  settingsChanged:(void (^)(void))settingsChanged
                  wordWrapChanged:(void (^)(BOOL))wordWrapChanged;
 - (void)bindAutomaticUpdateChecksToUpdater:(SPUUpdater *)updater;
 - (void)refreshWithWordWrap:(BOOL)wordWrap;
+- (void)focusSelectedCategory;
 @end
 
 NS_ASSUME_NONNULL_END
