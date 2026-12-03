@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "EditorTypography.h"
+#import "KanbanBoard.h"
 #import "LiveEditor.h"
 #import "LiveMarkdown.h"
 #import "NotepadSettings.h"
@@ -803,7 +804,8 @@ static void TestSettingsDefaults(void) {
            [[defaults objectForKey:NPReorderChecklistItemsDefaultsKey] isEqual:@NO] &&
            [[defaults objectForKey:NPShowTabsInSidebarDefaultsKey] isEqual:@NO] &&
            [[defaults objectForKey:NPDragToReorderTabsDefaultsKey] isEqual:@NO] &&
-           [[defaults objectForKey:NPClickablePastedURLsDefaultsKey] isEqual:@NO],
+           [[defaults objectForKey:NPClickablePastedURLsDefaultsKey] isEqual:@NO] &&
+           [[defaults objectForKey:NPKanbanEnabledDefaultsKey] isEqual:@NO],
            @"Feature settings default to off.");
     Expect([defaults integerForKey:NPThemeDefaultsKey] == NPThemeSystem &&
            [defaults integerForKey:NPFontDefaultsKey] == NPFontSystem, @"Appearance defaults to the system.");
@@ -938,6 +940,62 @@ static void TestSessionRoundTrip(void) {
     puts("PASS session restore");
 }
 
+static void TestKanbanRoundTrip(void) {
+    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSURL *url = [[NSURL fileURLWithPath:directory isDirectory:YES] URLByAppendingPathComponent:@"kanban.json"];
+    NSError *error = nil;
+    NPKanbanBoard *board = [NPKanbanBoard loadFromURL:url error:&error];
+    Expect(board && !error && ![board cardsInColumn:NPKanbanColumnToDo].count &&
+           ![board cardsInColumn:NPKanbanColumnDoing].count && ![board cardsInColumn:NPKanbanColumnDone].count,
+           @"An absent Kanban file starts with an empty board.");
+    Expect(![board addCard:@" \t\n " toColumn:NPKanbanColumnToDo] &&
+           ![board addCard:@"Invalid column" toColumn:NPKanbanColumnCount] &&
+           ![board editCardAtIndex:1 inColumn:NPKanbanColumnDoing text:@"Invalid index"] &&
+           ![board removeCardAtIndex:1 inColumn:NPKanbanColumnDoing],
+           @"Blank cards and out-of-range mutations are rejected.");
+    Expect([board addCard:@"Order parts" toColumn:NPKanbanColumnToDo] &&
+           [board addCard:@"Read notes" toColumn:NPKanbanColumnToDo] &&
+           [board addCard:@"Order parts" toColumn:NPKanbanColumnToDo] &&
+           [board addCard:@"Pack supplies" toColumn:NPKanbanColumnDoing] &&
+           [board addCard:@"Make plan" toColumn:NPKanbanColumnDone], @"Cards can be added in any column.");
+    Expect(![board editCardAtIndex:1 inColumn:NPKanbanColumnToDo text:@" "] &&
+           ![board moveCardAtIndex:1 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnToDo] &&
+           ![board moveCardAtIndex:3 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnDone],
+           @"Invalid edits and moves leave the cards alone.");
+    NSString *unicodeText = @"Read the తెలుగు notes 📝";
+    NPKanbanBoard *updated = [board copy];
+    Expect([updated editCardAtIndex:1 inColumn:NPKanbanColumnToDo text:unicodeText] &&
+           [updated moveCardAtIndex:1 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnDoing] &&
+           [updated moveCardAtIndex:1 fromColumn:NPKanbanColumnDoing toColumn:NPKanbanColumnDone] &&
+           [updated removeCardAtIndex:0 inColumn:NPKanbanColumnDoing],
+           @"Cards can be edited, moved across columns, and removed.");
+    Expect([[board cardsInColumn:NPKanbanColumnToDo] isEqual:@[@"Order parts", @"Read notes", @"Order parts"]] &&
+           [[board cardsInColumn:NPKanbanColumnDoing] isEqual:@[@"Pack supplies"]],
+           @"Uncommitted edits to a copied board leave the original intact.");
+    Expect([updated writeToURL:url error:&error], @"The board can be saved in its own file.");
+    NPKanbanBoard *reopened = [NPKanbanBoard loadFromURL:url error:&error];
+    Expect(reopened && [[reopened cardsInColumn:NPKanbanColumnToDo] isEqual:@[@"Order parts", @"Order parts"]] &&
+           ![reopened cardsInColumn:NPKanbanColumnDoing].count &&
+           [[reopened cardsInColumn:NPKanbanColumnDone] isEqual:@[@"Make plan", unicodeText]],
+           @"Reopening keeps card contents, column order, duplicate cards, and Unicode text.");
+    NSURL *blockedURL = [url URLByAppendingPathComponent:@"kanban.json"];
+    Expect(![updated writeToURL:blockedURL error:&error] && error &&
+           [NPKanbanBoard loadFromURL:url error:NULL], @"A failed save surfaces an error and keeps the written board.");
+    for (NSString *invalid in @[@"{", @"{\"version\":2,\"columns\":[[],[],[]]}",
+                                @"{\"version\":true,\"columns\":[[],[],[]]}",
+                                @"{\"version\":1,\"columns\":[[1],[],[]]}",
+                                @"{\"version\":1,\"columns\":[[],[]]}"]) {
+        NSData *data = [invalid dataUsingEncoding:NSUTF8StringEncoding];
+        Expect([data writeToURL:url options:NSDataWritingAtomic error:NULL], @"A malformed fixture can be written.");
+        error = nil;
+        Expect(![NPKanbanBoard loadFromURL:url error:&error] && error &&
+               [[NSData dataWithContentsOfURL:url] isEqual:data],
+               @"Malformed or unsupported data is surfaced as an error and stays on disk.");
+    }
+    [NSFileManager.defaultManager removeItemAtPath:directory error:NULL];
+    puts("PASS Kanban board persistence");
+}
+
 static BOOL TabIsVisible(NSView *tab, NSScrollView *scroller) {
     NSRect visible = scroller.documentVisibleRect;
     return NSMinX(tab.frame) >= NSMinX(visible) - 0.5 &&
@@ -958,6 +1016,30 @@ static NSControl *SettingsControlInView(NSView *view, NSString *key) {
 static NSButton *SettingsSwitchInView(NSView *view, NSString *key) {
     NSControl *control = SettingsControlInView(view, key);
     return [control isKindOfClass:NSButton.class] ? (NSButton *)control : nil;
+}
+
+static void TestKanbanSetting(void) {
+    NSString *suite = NSUUID.UUID.UUIDString;
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NPRegisterSettingsDefaults(defaults);
+    __block NSUInteger changes = 0;
+    NPSettingsViewController *settings = [[NPSettingsViewController alloc] initWithDefaults:defaults
+        settingsChanged:^{ changes++; } wordWrapChanged:^(BOOL wrap) {}];
+    [settings refreshWithWordWrap:NO];
+    NSButton *toggle = SettingsSwitchInView(settings.view, NPKanbanEnabledDefaultsKey);
+    Expect(toggle.enabled && toggle.state == NSControlStateValueOff,
+           @"Editing settings offer the optional Kanban board switch with its default off.");
+    toggle.state = NSControlStateValueOn;
+    [toggle sendAction:toggle.action to:toggle.target];
+    NSUserDefaults *reopened = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    Expect([reopened boolForKey:NPKanbanEnabledDefaultsKey] && changes == 1,
+           @"Enabling the board persists the preference and applies the setting.");
+    toggle.state = NSControlStateValueOff;
+    [toggle sendAction:toggle.action to:toggle.target];
+    Expect(![reopened boolForKey:NPKanbanEnabledDefaultsKey] && changes == 2,
+           @"Disabling the board also persists and applies the setting.");
+    [defaults removePersistentDomainForName:suite];
+    puts("PASS Kanban board setting");
 }
 
 static BOOL IsOpaqueRGB(NSColor *color, CGFloat red, CGFloat green, CGFloat blue) {
@@ -1134,7 +1216,7 @@ static void TestTabSidebarLayout(void) {
     [document addSubview:settings];
     NSArray<NSView *> *tabs = document.subviews;
     NSView *first = tabs.firstObject;
-    [strip updateLayoutWithSettingsTab:settings selectedTab:first];
+    [strip updateLayoutWithUtilityTabs:@[settings] selectedTab:first];
     Expect(!strip.showsTabsInSidebar && scroller.hasHorizontalScroller && !scroller.hasVerticalScroller,
            @"The default tab bar scrolls horizontally.");
 
@@ -1159,7 +1241,7 @@ static void TestTabSidebarLayout(void) {
     NSPoint firstCenter = NSMakePoint(NSMidX(first.frame), NSMidY(first.frame));
     Expect([strip insertionIndexAtPoint:[strip convertPoint:firstCenter fromView:document]] == NSNotFound,
            @"The sidebar does not accept drops from the horizontal tab reordering gesture.");
-    [strip updateLayoutWithSettingsTab:settings selectedTab:settings];
+    [strip updateLayoutWithUtilityTabs:@[settings] selectedTab:settings];
     NSRect endViewport = scroller.documentVisibleRect;
     Expect(fabs(NSMinY(startViewport) - NSMinY(endViewport)) > 1 &&
            NSContainsRect(NSInsetRect(endViewport, -0.5, -0.5), settings.frame),
@@ -1169,7 +1251,7 @@ static void TestTabSidebarLayout(void) {
 
     strip.frame = NSMakeRect(0, 0, 680, 40);
     strip.showsTabsInSidebar = NO;
-    [strip updateLayoutWithSettingsTab:settings selectedTab:first];
+    [strip updateLayoutWithUtilityTabs:@[settings] selectedTab:first];
     NSPoint leading = NSMakePoint(NSMinX(first.frame) + 1, NSMidY(first.frame));
     Expect([document.subviews isEqualToArray:tabs] && scroller.hasHorizontalScroller &&
            !scroller.hasVerticalScroller && NSMaxX(first.frame) <= NSMinX(tabs[1].frame) &&
@@ -1239,12 +1321,12 @@ static void TestTabStripLayout(void) {
     NSScrollView *scroller = document.enclosingScrollView;
     NSView *first = [NSView new];
     [document addSubview:first];
-    [strip updateLayoutWithSettingsTab:nil selectedTab:first];
+    [strip updateLayoutWithUtilityTabs:@[] selectedTab:first];
     [window.contentView layoutSubtreeIfNeeded];
     CGFloat preferred = NSWidth(first.frame);
 
     for (NSUInteger i = 1; i < 5; i++) [document addSubview:[NSView new]];
-    [strip updateLayoutWithSettingsTab:nil selectedTab:document.subviews.lastObject];
+    [strip updateLayoutWithUtilityTabs:@[] selectedTab:document.subviews.lastObject];
     [window.contentView layoutSubtreeIfNeeded];
     CGFloat compact = NSWidth(first.frame);
     Expect(compact > 0 && compact < preferred, @"Crowded tabs shrink before scrolling.");
@@ -1272,31 +1354,37 @@ static void TestTabStripLayout(void) {
     scroller.scrollerStyle = NSScrollerStyleLegacy;
     for (NSUInteger i = 5; i < 12; i++) [document addSubview:[NSView new]];
     NSView *settings = [NSView new];
+    NSView *board = [NSView new];
     [document addSubview:settings];
-    [strip updateLayoutWithSettingsTab:settings selectedTab:settings];
+    [document addSubview:board];
+    NSArray<NSView *> *utilityTabs = @[settings, board];
+    [strip updateLayoutWithUtilityTabs:utilityTabs selectedTab:board];
     [window setContentSize:NSMakeSize(330, 240)];
     [window.contentView layoutSubtreeIfNeeded];
     Expect(NSWidth(window.contentView.bounds) == 330 && NSWidth(document.frame) > NSWidth(scroller.documentVisibleRect),
            @"Overflow scrolls inside the window at its minimum width.");
-    Expect(TabIsVisible(settings, scroller), @"The active Settings tab stays visible when resizing into overflow.");
+    Expect(TabIsVisible(settings, scroller) && TabIsVisible(board, scroller),
+           @"The active Kanban tab and its neighboring Settings tab stay visible when resizing into overflow.");
     Expect(NSHeight(scroller.documentVisibleRect) >= NSHeight(settings.frame) &&
            NSContainsRect(strip.bounds, scroller.frame),
            @"A visible scrollbar has its own space below the tab controls.");
     NSPoint atSettings = [strip convertPoint:NSMakePoint(NSMidX(settings.frame), NSMidY(settings.frame)) fromView:document];
-    Expect(NSMinX(scroller.documentVisibleRect) > 0 && [strip insertionIndexAtPoint:atSettings] == 12,
-           @"The scrolled drag destination uses document coordinates and clamps Settings to the end of the notes.");
+    NSPoint atBoard = [strip convertPoint:NSMakePoint(NSMidX(board.frame), NSMidY(board.frame)) fromView:document];
+    Expect(NSMinX(scroller.documentVisibleRect) > 0 && [strip insertionIndexAtPoint:atSettings] == 12 &&
+           [strip insertionIndexAtPoint:atBoard] == 12,
+           @"The scrolled drag destination uses document coordinates and clamps both utility tabs to the end of the notes.");
     NSScroller *scrollbar = scroller.horizontalScroller;
     NSPoint atScrollbar = [strip convertPoint:NSMakePoint(NSMidX(scrollbar.bounds), NSMidY(scrollbar.bounds)) fromView:scrollbar];
     Expect([strip insertionIndexAtPoint:atScrollbar] == NSNotFound, @"The horizontal scrollbar is not a reorder target.");
     Expect(NSWidth(add.frame) > 0 && NSMinX(add.frame) >= NSMaxX(scroller.frame) &&
            NSMaxX(add.frame) <= NSWidth(strip.bounds), @"The new-tab button stays reachable beside the scroller.");
-    [strip updateLayoutWithSettingsTab:settings selectedTab:first];
+    [strip updateLayoutWithUtilityTabs:utilityTabs selectedTab:first];
     Expect(TabIsVisible(first, scroller), @"Selecting the first note scrolls it back into view.");
 
     for (NSView *tab in document.subviews) {
         if (tab != first) [tab removeFromSuperview];
     }
-    [strip updateLayoutWithSettingsTab:nil selectedTab:first];
+    [strip updateLayoutWithUtilityTabs:@[] selectedTab:first];
     [window.contentView layoutSubtreeIfNeeded];
     Expect(NSWidth(first.frame) == preferred && NSWidth(window.contentView.bounds) == 330,
            @"Closing tabs restores their preferred width without resizing the window.");
@@ -1329,6 +1417,7 @@ int main(void) {
         [window makeFirstResponder:editor];
 
         TestSettingsDefaults();
+        TestKanbanSetting();
         TestCustomThemeSettings();
         TestSpellCheckingLifecycle();
         TestChecklistDragSetting();
@@ -1350,6 +1439,7 @@ int main(void) {
         TestScrolledCheckboxCursor();
         TestMarkdownAndSnapshots();
         TestSessionRoundTrip();
+        TestKanbanRoundTrip();
         printf("PASS %lu assertions\n", (unsigned long)assertionCount);
         [window close];
     }

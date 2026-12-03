@@ -21,7 +21,7 @@
 @implementation NPTabStrip {
     NPTabScroller *_scroller;
     NSButton *_newTabButton;
-    __weak NSView *_settingsTab;
+    NSArray<NSView *> *_utilityTabs;
     __weak NSView *_selectedTab;
     CGFloat _scrollbarHeight;
     __weak NSView *_draggedTab;
@@ -104,7 +104,7 @@
     CGFloat documentX = [self.tabDocument convertPoint:point fromView:self].x;
     NSUInteger index = 0;
     for (NSView *tab in self.tabDocument.subviews) {
-        if (tab == _settingsTab || documentX < NSMidX(tab.frame)) break;
+        if ([_utilityTabs containsObject:tab] || documentX < NSMidX(tab.frame)) break;
         index++;
     }
     return index;
@@ -184,8 +184,8 @@
     [self fitTabs];
 }
 
-- (void)updateLayoutWithSettingsTab:(NSView *)settingsTab selectedTab:(NSView *)selectedTab {
-    _settingsTab = settingsTab;
+- (void)updateLayoutWithUtilityTabs:(NSArray<NSView *> *)utilityTabs selectedTab:(NSView *)selectedTab {
+    _utilityTabs = [utilityTabs copy];
     _selectedTab = selectedTab;
     [self fitTabs];
 }
@@ -239,14 +239,17 @@
     NSArray<NSView *> *tabs = self.tabDocument.subviews;
     NSUInteger count = tabs.count;
     CGFloat usable = MAX(0, available - gap * (count ? count - 1 : 0));
-    BOOL hasSettings = _settingsTab && _settingsTab.superview == self.tabDocument;
-    NSUInteger noteCount = hasSettings ? count - 1 : count;
-    CGFloat settingsWidth = hasSettings ? MIN(104, MAX(minimumWidth, floor(usable / count))) : 0;
-    CGFloat noteWidth = noteCount ? MIN(166, MAX(minimumWidth, floor((usable - settingsWidth) / noteCount))) : 0;
+    NSUInteger utilityCount = 0;
+    for (NSView *tab in _utilityTabs) {
+        if (tab.superview == self.tabDocument) utilityCount++;
+    }
+    NSUInteger noteCount = count - utilityCount;
+    CGFloat utilityWidth = utilityCount ? MIN(104, MAX(minimumWidth, floor(usable / count))) : 0;
+    CGFloat noteWidth = noteCount ? MIN(166, MAX(minimumWidth, floor((usable - utilityWidth * utilityCount) / noteCount))) : 0;
 
     CGFloat x = 0;
     for (NSView *tab in tabs) {
-        CGFloat width = tab == _settingsTab ? settingsWidth : noteWidth;
+        CGFloat width = [_utilityTabs containsObject:tab] ? utilityWidth : noteWidth;
         tab.frame = NSMakeRect(x, 0, width, 32);
         x += width + gap;
     }

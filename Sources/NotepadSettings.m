@@ -19,6 +19,7 @@ NSString *const NPShowTabsInSidebarDefaultsKey = @"NotepadShowTabsInSidebar";
 NSString *const NPDragToReorderTabsDefaultsKey = @"NotepadDragToReorderTabs";
 NSString *const NPSpellCheckDefaultsKey = @"NotepadSpellCheck";
 NSString *const NPClickablePastedURLsDefaultsKey = @"NotepadClickablePastedURLs";
+NSString *const NPKanbanEnabledDefaultsKey = @"NotepadKanbanEnabled";
 
 static const CGFloat NPCustomThemeMaximumTransparency = 0.65;
 
@@ -91,6 +92,7 @@ void NPRegisterSettingsDefaults(NSUserDefaults *defaults) {
         NPDragToReorderTabsDefaultsKey: @NO,
         NPSpellCheckDefaultsKey: @NO,
         NPClickablePastedURLsDefaultsKey: @NO,
+        NPKanbanEnabledDefaultsKey: @NO,
     }];
 }
 
@@ -616,10 +618,11 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     NPSettingsToggle *reorderTabs = [self switchWithKey:NPDragToReorderTabsDefaultsKey];
     NPSettingsToggle *sidebarTabs = [self switchWithKey:NPShowTabsInSidebarDefaultsKey];
     NPSettingsToggle *customTheme = [self switchWithKey:NPCustomThemeEnabledDefaultsKey];
+    NPSettingsToggle *kanban = [self switchWithKey:NPKanbanEnabledDefaultsKey];
     showTabs.toolTip = @"The tab bar still appears when more than one tab is open.";
     self.topTabSwitches = @[showTabs, reorderTabs];
     self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, self.reorderChecklistsSwitch,
-                             spellCheck, pastedURLs, restore, showTabs, reorderTabs, sidebarTabs, customTheme];
+                             spellCheck, pastedURLs, restore, showTabs, reorderTabs, sidebarTabs, customTheme, kanban];
     self.automaticUpdateChecksSwitch = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     self.automaticUpdateChecksSwitch.identifier = @"NotepadAutomaticUpdates";
 
@@ -637,6 +640,10 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
                             @"Move an item below unfinished tasks when you check it.", self.sortCompletedSwitch),
                 SettingsRow(@"line.3.horizontal", @"Drag to reorder checklist items",
                             @"Drag the handle beside a checkbox to move the item with its children.", self.reorderChecklistsSwitch),
+            ]),
+            SettingsGroup(@"Organization", @"rectangle.split.3x1", @[
+                SettingsRow(@"rectangle.split.3x1", @"Kanban board",
+                            @"Open a board from the View menu to organize cards into To Do, Doing, and Done.", kanban),
             ]),
         ]],
         [NPSettingsSection sectionWithTitle:@"Tabs & Drafts" symbol:@"square.on.square" groups:@[
