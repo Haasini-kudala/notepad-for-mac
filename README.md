@@ -22,6 +22,7 @@ Notepad starts with plain text and the system appearance. Choose **Notepad → S
 - **Check spelling as you type** shows the system spelling indicators for misspelled words. Automatic correction stays off, so the text you type is left as entered.
 - **Restore tabs and drafts on launch** opens previous tabs automatically. **File → Restore Saved Tabs** brings drafts back whenever automatic restore is off.
 - **Always show the tab bar** keeps the bar visible when you have one tab. The bar appears automatically when you open more tabs.
+- **Show tabs in a sidebar** lists tabs on the left. Turn it on in **Notepad → Settings… → Tabs & Drafts**. Notepad remembers your layout and keeps your open notes in order when you switch.
 - **Drag to reorder tabs** lets you drag note tabs by their titles. Find it in **Notepad → Settings… → Tabs & Drafts**. It is off by default, and Notepad remembers the order with your drafts.
 - **Appearance** offers System, Light, Dark, and Paper themes, with font and text-size controls.
 

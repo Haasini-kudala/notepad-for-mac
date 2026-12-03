@@ -9,6 +9,7 @@ NSString *const NPCheckboxesDefaultsKey = @"NotepadCheckboxes";
 NSString *const NPSortCompletedDefaultsKey = @"NotepadSortCompleted";
 NSString *const NPRestoreTabsDefaultsKey = @"NotepadRestoreTabs";
 NSString *const NPAlwaysShowTabsDefaultsKey = @"NotepadAlwaysShowTabs";
+NSString *const NPShowTabsInSidebarDefaultsKey = @"NotepadShowTabsInSidebar";
 NSString *const NPDragToReorderTabsDefaultsKey = @"NotepadDragToReorderTabs";
 NSString *const NPSpellCheckDefaultsKey = @"NotepadSpellCheck";
 NSString *const NPClickablePastedURLsDefaultsKey = @"NotepadClickablePastedURLs";
@@ -42,6 +43,7 @@ void NPRegisterSettingsDefaults(NSUserDefaults *defaults) {
         NPSortCompletedDefaultsKey: @NO,
         NPRestoreTabsDefaultsKey: @NO,
         NPAlwaysShowTabsDefaultsKey: @NO,
+        NPShowTabsInSidebarDefaultsKey: @NO,
         NPDragToReorderTabsDefaultsKey: @NO,
         NPSpellCheckDefaultsKey: @NO,
         NPClickablePastedURLsDefaultsKey: @NO,
@@ -340,6 +342,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 @property (nonatomic, copy) void (^settingsChanged)(void);
 @property (nonatomic, copy) void (^wordWrapChanged)(BOOL);
 @property (nonatomic, strong) NSArray<NPSettingsToggle *> *featureSwitches;
+@property (nonatomic, strong) NSArray<NPSettingsToggle *> *topTabSwitches;
 @property (nonatomic, strong) NPSettingsToggle *sortCompletedSwitch;
 @property (nonatomic, strong) NPSettingsToggle *wrapSwitch;
 @property (nonatomic, strong) NPSettingsToggle *automaticUpdateChecksSwitch;
@@ -560,8 +563,10 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     restore.toolTip = @"Saved drafts can still be recovered from the File menu.";
     NPSettingsToggle *showTabs = [self switchWithKey:NPAlwaysShowTabsDefaultsKey];
     NPSettingsToggle *reorderTabs = [self switchWithKey:NPDragToReorderTabsDefaultsKey];
+    NPSettingsToggle *sidebarTabs = [self switchWithKey:NPShowTabsInSidebarDefaultsKey];
     showTabs.toolTip = @"The tab bar still appears when more than one tab is open.";
-    self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, spellCheck, pastedURLs, restore, showTabs, reorderTabs];
+    self.topTabSwitches = @[showTabs, reorderTabs];
+    self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, spellCheck, pastedURLs, restore, showTabs, reorderTabs, sidebarTabs];
     self.automaticUpdateChecksSwitch = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     self.automaticUpdateChecksSwitch.identifier = @"NotepadAutomaticUpdates";
 
@@ -581,8 +586,9 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
         ]],
         [NPSettingsSection sectionWithTitle:@"Tabs & Drafts" symbol:@"square.on.square" groups:@[
             SettingsGroup(@"Window & startup", @"rectangle.on.rectangle", @[
-                SettingsRow(@"rectangle.topthird.inset.filled", @"Always show the tab bar", @"Keep the tab bar visible with a single note.", showTabs),
-                SettingsRow(@"arrow.left.arrow.right", @"Drag to reorder tabs", @"Drag a note tab by its title to change its position.", reorderTabs),
+                SettingsRow(@"sidebar.left", @"Show tabs in a sidebar", @"List tabs down the left side of the editor.", sidebarTabs),
+                SettingsRow(@"rectangle.topthird.inset.filled", @"Always show the tab bar", @"Keep the top tab bar visible with a single note.", showTabs),
+                SettingsRow(@"arrow.left.arrow.right", @"Drag to reorder tabs", @"Drag a note by its title in the top bar.", reorderTabs),
                 SettingsRow(@"arrow.counterclockwise", @"Restore tabs and drafts on launch", @"You can also restore saved drafts from the File menu.", restore),
             ]),
         ]],
@@ -656,7 +662,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     for (NPSettingsToggle *control in self.featureSwitches) {
         control.state = [self.defaults boolForKey:control.identifier] ? NSControlStateValueOn : NSControlStateValueOff;
     }
-    self.sortCompletedSwitch.enabled = [self.defaults boolForKey:NPCheckboxesDefaultsKey];
+    [self updateFeatureAvailability];
     self.wrapSwitch.state = wordWrap ? NSControlStateValueOn : NSControlStateValueOff;
 
     NSInteger theme = [self.defaults integerForKey:NPThemeDefaultsKey];
@@ -695,8 +701,14 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 
 - (void)changeFeature:(NPSettingsToggle *)sender {
     [self.defaults setBool:sender.state == NSControlStateValueOn forKey:sender.identifier];
-    self.sortCompletedSwitch.enabled = [self.defaults boolForKey:NPCheckboxesDefaultsKey];
+    [self updateFeatureAvailability];
     self.settingsChanged();
+}
+
+- (void)updateFeatureAvailability {
+    self.sortCompletedSwitch.enabled = [self.defaults boolForKey:NPCheckboxesDefaultsKey];
+    BOOL showsTopBar = ![self.defaults boolForKey:NPShowTabsInSidebarDefaultsKey];
+    for (NPSettingsToggle *control in self.topTabSwitches) control.enabled = showsTopBar;
 }
 
 - (void)changeWrap:(NPSettingsToggle *)sender {
