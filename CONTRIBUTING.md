@@ -90,23 +90,28 @@ Packaging uses Python 3 with pip to fetch the pinned layout tools into a tempora
 Notepad reads the HTTPS feed in [updates/appcast.xml](updates/appcast.xml). Sparkle verifies the DMG against the Ed25519 public key in `Resources/Info.plist` before opening the download. This works with the ad-hoc preview DMG. Keep the matching private key in the release Mac's Keychain under the Sparkle account `com.kudala.notepad`, with a secure backup kept outside the repository.
 
 1. Increase `CFBundleVersion` and give the release a new `CFBundleShortVersionString` so its DMG has a unique filename.
-2. Build and verify the disk image. Upload that exact file to a new GitHub release tagged at the build commit.
-3. Generate the appcast from the verified release file with the pinned Sparkle tools. For example, for a 1.7 preview:
+2. Build and verify the disk image. Upload that exact file to a new GitHub release tagged at the build commit. In the GitHub release description, summarize what was added, changed, or fixed for this version. Sparkle shows the same Markdown in the update dialog.
+3. Generate the appcast from the verified disk image and GitHub release. Set the tag and disk image path to the values used in step 2. The example below stages an appcast for `v1.7.3-preview`.
 
     ```bash
+    release_tag='v1.7.3-preview'
+    release_image='build/Notepad-1.7.3.dmg'
     sparkle_archive="$(./scripts/fetch-sparkle.sh)"
     mkdir -p build/sparkle-tools
     tar -xf "$sparkle_archive" -C build/sparkle-tools ./bin
     appcast_directory="$(mktemp -d "$PWD/build/appcast.XXXXXXXX")"
-    cp build/Notepad-1.7-preview.dmg "$appcast_directory/"
+    staged_image="$appcast_directory/${release_image##*/}"
+    cp "$release_image" "$staged_image"
+    ./scripts/stage-release-notes.sh "$release_tag" "$staged_image" &&
     build/sparkle-tools/bin/generate_appcast \
-        --account com.kudala.notepad --maximum-deltas 0 \
-        --download-url-prefix 'https://github.com/kudala-bharani/notepad-for-mac/releases/download/v1.7.0-preview/' \
+        --account com.kudala.notepad --maximum-deltas 0 --embed-release-notes \
+        --download-url-prefix "https://github.com/kudala-bharani/notepad-for-mac/releases/download/$release_tag/" \
         "$appcast_directory"
-    cp "$appcast_directory/appcast.xml" updates/appcast.xml
     ```
 
-4. Before updating the live feed, test installation and relaunch using a previous updater-enabled build and sample notes. Check that the new build can restore the same drafts. Commit the appcast only after the linked download is available. Give any replacement build its own version and signed DMG.
+    The helper uses the authenticated GitHub CLI. Sparkle embeds the matching Markdown file directly in the appcast. An empty GitHub release description produces an ordinary update offer. Check that the new entry has the expected version, installer URL, signature, and release notes.
+
+4. Before updating the live feed, test installation and relaunch using a previous updater-enabled build and sample notes. Check that the update dialog displays the release notes and the new build can restore the same drafts. Once the linked download is available, copy the staged appcast to `updates/appcast.xml` and commit it. Give any replacement build its own version and signed DMG.
 
 ### Prepare a public download
 
