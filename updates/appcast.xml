@@ -3,12 +3,23 @@
     <channel>
         <title>Notepad</title>
         <item>
-            <title>1.7.2</title>
-            <pubDate>Thu, 03 Dec 2026 12:34:27 -0500</pubDate>
-            <sparkle:version>11</sparkle:version>
-            <sparkle:shortVersionString>1.7.2</sparkle:shortVersionString>
+            <title>1.7.3</title>
+            <pubDate>Thu, 03 Dec 2026 18:25:00 -0500</pubDate>
+            <sparkle:version>12</sparkle:version>
+            <sparkle:shortVersionString>1.7.3</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/kudala-bharani/notepad-for-mac/releases/download/v1.7.2-preview/Notepad-1.7.2.dmg" length="3056050" type="application/octet-stream" sparkle:edSignature="m75F2PpTnFFS1/IJZUqFov6/inMuJ1saN7A/rrU8UVsOzLjrnWPqquNl8U2N7FnNt9/RgPUb9W9p7MgoW2utBA=="/>
+            <description sparkle:format="markdown"><![CDATA[## New in Notepad 1.7.3
+
+- **Kanban board** for small projects and to-dos. Enable it in **Settings → Editing → Organization**, then choose **View → Kanban Board**. Add, edit, and move plain-text cards between To Do, Doing, and Done. The board remembers cards and their order when it’s turned off.
+- **Settings opens in a tab** with dedicated sections and a layout that adapts when the window changes size or goes full screen.
+- **More ways to organize tabs and lists.** Choose a left sidebar for note tabs, enable dragging to reorder tabs or checklist items, and fit more tabs into a narrower window.
+- **More ways to personalize the editor.** Pick from your installed font families or enable Custom Theme to set background and text colors and matte transparency.
+- **Refined editing.** Make pasted web addresses clickable, see spelling hints promptly in restored notes when spell check is on, and get an arrow cursor over checkboxes.
+- **Clearer updates and installation.** Automatic update checks run when Notepad opens, the updater shows release notes, and the drag-to-Applications disk image has a redesigned installer window.
+
+Notepad is signed with Developer ID and notarized by Apple. This disk image supports Apple silicon and Intel Macs on macOS 13 Ventura and newer.
+]]></description>
+            <enclosure url="https://github.com/kudala-bharani/notepad-for-mac/releases/download/v1.7.3-preview/Notepad-1.7.3.dmg" length="3152775" type="application/octet-stream" sparkle:edSignature="lKbFuh03tXKddPQi79GmmAuCkI7ix77doVMCgwkz5kRuJmA4z84Q9516FHRecPfSWwxiUXbs6TN5+Cpyo9/hBw=="/>
         </item>
     </channel>
 </rss>
