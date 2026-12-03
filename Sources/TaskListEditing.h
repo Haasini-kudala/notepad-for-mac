@@ -25,4 +25,20 @@ NSAttributedString * _Nullable NPTaskListByInsertingUnchecked(NSAttributedString
                                                              NPBlockStyle *newTrailingBlock,
                                                              NSUInteger *newTrailingListLevel);
 
+// Moves a task and its children before or after a sibling. Returns nil for an invalid or unchanged move.
+// insertionLocation, when supplied, is the indicated boundary in the original document.
+NSAttributedString * _Nullable NPTaskListByMoving(NSAttributedString *document,
+                                                 NPBlockStyle trailingBlock,
+                                                 NSUInteger trailingListLevel,
+                                                 NSRange selection,
+                                                 NSUInteger sourceParagraphLocation,
+                                                 NSUInteger destinationParagraphLocation,
+                                                 BOOL insertAfter,
+                                                 BOOL sortCompletedTasks,
+                                                 NSRange *replacementRange,
+                                                 NSRange *newSelection,
+                                                 NPBlockStyle *newTrailingBlock,
+                                                 NSUInteger *newTrailingListLevel,
+                                                 NSUInteger * _Nullable insertionLocation);
+
 NS_ASSUME_NONNULL_END

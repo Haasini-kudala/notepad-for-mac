@@ -18,6 +18,7 @@ Notepad starts with plain text and the system appearance. Choose **Notepad → S
 
 - **Markdown formatting** enables live Markdown, the corresponding Format commands, and Paste as Markdown.
 - **Checkboxes** enables interactive task lists independently of Markdown. **Move completed checkboxes to the bottom** groups finished tasks below unfinished tasks when you toggle a checkbox.
+- **Drag to reorder checklist items** adds a handle beside each checklist item in **Settings → Editing**. It starts off and requires Checkboxes. Dragging an item moves its nested children and can be undone in one step.
 - **Wrap long lines** fits long lines to the editor width.
 - **Check spelling as you type** shows the system spelling indicators for misspelled words. Automatic correction stays off, so the text you type is left as entered.
 - **Restore tabs and drafts on launch** opens previous tabs automatically. **File → Restore Saved Tabs** brings drafts back whenever automatic restore is off.

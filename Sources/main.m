@@ -107,6 +107,7 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic) BOOL markdownEnabled;
 @property (nonatomic) BOOL checkboxesEnabled;
 @property (nonatomic) BOOL sortsCompletedTasks;
+@property (nonatomic) BOOL reordersChecklistItems;
 @property (nonatomic) BOOL restoresTabs;
 @property (nonatomic) BOOL alwaysShowsTabs;
 @property (nonatomic) BOOL showsTabsInSidebar;
@@ -342,6 +343,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     self.markdownEnabled = [defaults boolForKey:NPMarkdownDefaultsKey];
     self.checkboxesEnabled = [defaults boolForKey:NPCheckboxesDefaultsKey];
     self.sortsCompletedTasks = [defaults boolForKey:NPSortCompletedDefaultsKey];
+    self.reordersChecklistItems = [defaults boolForKey:NPReorderChecklistItemsDefaultsKey];
     self.restoresTabs = [defaults boolForKey:NPRestoreTabsDefaultsKey];
     self.alwaysShowsTabs = [defaults boolForKey:NPAlwaysShowTabsDefaultsKey];
     self.showsTabsInSidebar = [defaults boolForKey:NPShowTabsInSidebarDefaultsKey];
@@ -368,6 +370,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [editor configureMarkdownEnabled:self.markdownEnabled
                    checkboxesEnabled:self.checkboxesEnabled
                   sortCompletedTasks:self.sortsCompletedTasks];
+    [editor configureChecklistReordering:self.reordersChecklistItems];
     [editor configureClickablePastedURLs:self.clickablePastedURLs];
 }
 

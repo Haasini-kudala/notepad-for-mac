@@ -7,6 +7,7 @@ NSString *const NPFontDefaultsKey = @"NotepadFont";
 NSString *const NPMarkdownDefaultsKey = @"NotepadMarkdown";
 NSString *const NPCheckboxesDefaultsKey = @"NotepadCheckboxes";
 NSString *const NPSortCompletedDefaultsKey = @"NotepadSortCompleted";
+NSString *const NPReorderChecklistItemsDefaultsKey = @"NotepadReorderChecklistItems";
 NSString *const NPRestoreTabsDefaultsKey = @"NotepadRestoreTabs";
 NSString *const NPAlwaysShowTabsDefaultsKey = @"NotepadAlwaysShowTabs";
 NSString *const NPShowTabsInSidebarDefaultsKey = @"NotepadShowTabsInSidebar";
@@ -41,6 +42,7 @@ void NPRegisterSettingsDefaults(NSUserDefaults *defaults) {
         NPMarkdownDefaultsKey: @NO,
         NPCheckboxesDefaultsKey: @NO,
         NPSortCompletedDefaultsKey: @NO,
+        NPReorderChecklistItemsDefaultsKey: @NO,
         NPRestoreTabsDefaultsKey: @NO,
         NPAlwaysShowTabsDefaultsKey: @NO,
         NPShowTabsInSidebarDefaultsKey: @NO,
@@ -344,6 +346,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 @property (nonatomic, strong) NSArray<NPSettingsToggle *> *featureSwitches;
 @property (nonatomic, strong) NSArray<NPSettingsToggle *> *topTabSwitches;
 @property (nonatomic, strong) NPSettingsToggle *sortCompletedSwitch;
+@property (nonatomic, strong) NPSettingsToggle *reorderChecklistsSwitch;
 @property (nonatomic, strong) NPSettingsToggle *wrapSwitch;
 @property (nonatomic, strong) NPSettingsToggle *automaticUpdateChecksSwitch;
 @property (nonatomic, strong) NSPopUpButton *themePopup;
@@ -554,6 +557,8 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     NPSettingsToggle *checkboxes = [self switchWithKey:NPCheckboxesDefaultsKey];
     self.sortCompletedSwitch = [self switchWithKey:NPSortCompletedDefaultsKey];
     self.sortCompletedSwitch.toolTip = @"Turn on Checkboxes to use this setting.";
+    self.reorderChecklistsSwitch = [self switchWithKey:NPReorderChecklistItemsDefaultsKey];
+    self.reorderChecklistsSwitch.toolTip = @"Turn on Checkboxes to use this setting.";
     self.wrapSwitch = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     self.wrapSwitch.target = self;
     self.wrapSwitch.action = @selector(changeWrap:);
@@ -566,7 +571,8 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     NPSettingsToggle *sidebarTabs = [self switchWithKey:NPShowTabsInSidebarDefaultsKey];
     showTabs.toolTip = @"The tab bar still appears when more than one tab is open.";
     self.topTabSwitches = @[showTabs, reorderTabs];
-    self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, spellCheck, pastedURLs, restore, showTabs, reorderTabs, sidebarTabs];
+    self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, self.reorderChecklistsSwitch,
+                             spellCheck, pastedURLs, restore, showTabs, reorderTabs, sidebarTabs];
     self.automaticUpdateChecksSwitch = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     self.automaticUpdateChecksSwitch.identifier = @"NotepadAutomaticUpdates";
 
@@ -582,6 +588,8 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
                 SettingsRow(@"checkmark.square", @"Checkboxes", @"Turn checklist markers into clickable tasks.", checkboxes),
                 SettingsRow(@"arrow.down.to.line", @"Move completed checkboxes to the bottom",
                             @"Move an item below unfinished tasks when you check it.", self.sortCompletedSwitch),
+                SettingsRow(@"line.3.horizontal", @"Drag to reorder checklist items",
+                            @"Drag the handle beside a checkbox to move the item with its children.", self.reorderChecklistsSwitch),
             ]),
         ]],
         [NPSettingsSection sectionWithTitle:@"Tabs & Drafts" symbol:@"square.on.square" groups:@[
@@ -707,6 +715,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 
 - (void)updateFeatureAvailability {
     self.sortCompletedSwitch.enabled = [self.defaults boolForKey:NPCheckboxesDefaultsKey];
+    self.reorderChecklistsSwitch.enabled = self.sortCompletedSwitch.enabled;
     BOOL showsTopBar = ![self.defaults boolForKey:NPShowTabsInSidebarDefaultsKey];
     for (NPSettingsToggle *control in self.topTabSwitches) control.enabled = showsTopBar;
 }

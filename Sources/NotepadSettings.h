@@ -23,6 +23,7 @@ extern NSString *const NPFontDefaultsKey;
 extern NSString *const NPMarkdownDefaultsKey;
 extern NSString *const NPCheckboxesDefaultsKey;
 extern NSString *const NPSortCompletedDefaultsKey;
+extern NSString *const NPReorderChecklistItemsDefaultsKey;
 extern NSString *const NPRestoreTabsDefaultsKey;
 extern NSString *const NPAlwaysShowTabsDefaultsKey;
 extern NSString *const NPShowTabsInSidebarDefaultsKey;
