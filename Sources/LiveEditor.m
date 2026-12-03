@@ -23,6 +23,12 @@ static BOOL IsList(NPBlockStyle style) {
     return style == NPBlockBullet || style == NPBlockNumbered || IsTask(style);
 }
 
+static const CGFloat TaskHandleGutter = 16;
+
+static NSRect TaskHandleRect(NSRect box) {
+    return NSMakeRect(NSMinX(box) - TaskHandleGutter, NSMinY(box), 13, NSHeight(box));
+}
+
 static NSRect TaskBoxRect(NSRect line, NSPoint origin, CGFloat size) {
     return NSMakeRect(origin.x + 4, origin.y + NSMidY(line) - size / 2, size, size);
 }
@@ -63,6 +69,11 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 @property (nonatomic, readwrite) BOOL markdownEnabled;
 @property (nonatomic, readwrite) BOOL checkboxesEnabled;
 @property (nonatomic) BOOL clickablePastedURLs;
+@property (nonatomic) BOOL checklistReorderingEnabled;
+@property (nonatomic, strong) NSNumber *draggedTaskLocation;
+@property (nonatomic) NSUInteger taskDropParagraph;
+@property (nonatomic) BOOL taskDropAfter;
+@property (nonatomic) NSRect taskDropIndicator;
 @property (nonatomic) BOOL sortCompletedTasks;
 @property (nonatomic) NPBlockStyle trailingBlock;
 @property (nonatomic) NSUInteger trailingListLevel;
@@ -72,7 +83,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 @property (nonatomic) NPInlineStyle pairedTypingStyle;
 @property (nonatomic) NSUInteger pairedTypingCaret;
 @property (nonatomic) BOOL insertingPairedText;
-@property (nonatomic) BOOL showingCheckboxCursor;
+@property (nonatomic) BOOL showingTaskControlCursor;
 @end
 
 @implementation NPLiveEditor
@@ -113,6 +124,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     self.markdownEnabled = markdownEnabled;
     self.checkboxesEnabled = checkboxesEnabled;
     self.sortCompletedTasks = sortsTasks;
+    if (!checkboxesEnabled) [self clearTaskDrag];
     if (presentationChanged) {
         self.pairedTypingStyle = 0;
         [self restyleDocument];
@@ -128,6 +140,14 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 - (void)configureClickablePastedURLs:(BOOL)enabled {
     if (self.clickablePastedURLs == enabled) return;
     self.clickablePastedURLs = enabled;
+    [self restyleDocument];
+}
+
+- (void)configureChecklistReordering:(BOOL)enabled {
+    enabled = enabled && self.checkboxesEnabled;
+    if (self.checklistReorderingEnabled == enabled) return;
+    self.checklistReorderingEnabled = enabled;
+    if (!enabled) [self clearTaskDrag];
     [self restyleDocument];
 }
 
@@ -152,9 +172,10 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     return [self effectiveTextSize] * 0.5;
 }
 
-- (CGFloat)listTextIndentAtLevel:(NSUInteger)level {
+- (CGFloat)listTextIndentAtLevel:(NSUInteger)level block:(NPBlockStyle)block {
     CGFloat depth = MIN(level, NPMaxListLevel) * [self effectiveTextSize] * 2;
-    return 4 + depth + self.listMarkerWidth + [self listMarkerGap];
+    CGFloat grip = self.checklistReorderingEnabled && IsTask(block) ? TaskHandleGutter : 0;
+    return 4 + depth + grip + self.listMarkerWidth + [self listMarkerGap];
 }
 
 - (CGFloat)markerWidthForDocument:(NSAttributedString *)document {
@@ -194,7 +215,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
         paragraph.paragraphSpacing = enabledBlock <= NPBlockHeading2 ? 6 : 4;
     }
     if (IsList(enabledBlock)) {
-        paragraph.headIndent = [self listTextIndentAtLevel:0];
+        paragraph.headIndent = [self listTextIndentAtLevel:0 block:enabledBlock];
         paragraph.firstLineHeadIndent = paragraph.headIndent;
     }
     if (enabledBlock == NPBlockQuote || enabledBlock == NPBlockCode) {
@@ -244,7 +265,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
             if (level) presentation[NPListLevelAttribute] = @(level);
             if (IsList([self enabledBlockStyle:block])) {
                 NSMutableParagraphStyle *paragraph = [presentation[NSParagraphStyleAttributeName] mutableCopy];
-                paragraph.firstLineHeadIndent = [self listTextIndentAtLevel:level];
+                paragraph.firstLineHeadIndent = [self listTextIndentAtLevel:level block:block];
                 paragraph.headIndent = paragraph.firstLineHeadIndent;
                 presentation[NSParagraphStyleAttributeName] = paragraph;
             }
@@ -314,7 +335,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
         if (level) attributes[NPListLevelAttribute] = @(level);
         if (IsList([self enabledBlockStyle:block])) {
             NSMutableParagraphStyle *style = [attributes[NSParagraphStyleAttributeName] mutableCopy];
-            style.firstLineHeadIndent = [self listTextIndentAtLevel:level];
+            style.firstLineHeadIndent = [self listTextIndentAtLevel:level block:block];
             style.headIndent = style.firstLineHeadIndent;
             attributes[NSParagraphStyleAttributeName] = style;
         }
@@ -361,6 +382,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 }
 
 - (void)didChangeText {
+    if (self.draggedTaskLocation) [self clearTaskDrag];
     [self restyleDocument];
     [super didChangeText];
 }
@@ -934,6 +956,10 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
             else [self drawListMarker:trailing inLine:line atPosition:text.length origin:origin];
         }
     }
+    if (NSIntersectsRect(self.taskDropIndicator, dirtyRect)) {
+        [NSColor.controlAccentColor setFill];
+        NSRectFill(self.taskDropIndicator);
+    }
 }
 
 - (void)drawQuoteRuleFrom:(CGFloat)top to:(CGFloat)bottom origin:(NSPoint)origin {
@@ -956,7 +982,17 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 
 - (void)drawListMarker:(NPBlockStyle)style inLine:(NSRect)line atPosition:(NSUInteger)position origin:(NSPoint)origin {
     if (IsTask(style)) {
-        [self drawTaskBox:[self taskBoxInLine:line atPosition:position origin:origin] checked:style == NPBlockTaskChecked];
+        NSRect box = [self taskBoxInLine:line atPosition:position origin:origin];
+        [self drawTaskBox:box checked:style == NPBlockTaskChecked];
+        if (self.checklistReorderingEnabled) {
+            NSRect handle = TaskHandleRect(box);
+            [NSColor.secondaryLabelColor setFill];
+            for (NSInteger row = -1; row <= 1; row++) {
+                NSRect dot = NSMakeRect(NSMidX(handle) - 3, NSMidY(handle) + row * 3 - 1, 2, 2);
+                [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+                [[NSBezierPath bezierPathWithOvalInRect:NSOffsetRect(dot, 4, 0)] fill];
+            }
+        }
         return;
     }
     NSString *marker = @"•";
@@ -995,7 +1031,8 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
         NSPoint location = [layout locationForGlyphAtIndex:glyph];
         return origin.x + NSMinX(fragment) + location.x - [self listMarkerGap];
     }
-    return origin.x + self.textContainer.lineFragmentPadding + [self listTextIndentAtLevel:self.trailingListLevel] - [self listMarkerGap];
+    return origin.x + self.textContainer.lineFragmentPadding +
+        [self listTextIndentAtLevel:self.trailingListLevel block:self.trailingBlock] - [self listMarkerGap];
 }
 
 - (NSRect)taskBoxInLine:(NSRect)line atPosition:(NSUInteger)position origin:(NSPoint)origin {
@@ -1060,9 +1097,113 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     return [self taskParagraphAtPoint:point origin:self.textContainerOrigin].location != NSNotFound;
 }
 
+- (NSRect)taskDragHandleForParagraph:(NSRange)paragraph origin:(NSPoint)origin {
+    if (!self.checkboxesEnabled || !self.checklistReorderingEnabled) return NSZeroRect;
+    NSRect hitBox = [self taskHitBoxForParagraph:paragraph origin:origin];
+    return NSIsEmptyRect(hitBox) ? NSZeroRect : NSInsetRect(TaskHandleRect(NSInsetRect(hitBox, 2, 2)), 0, -2);
+}
+
+- (NSRange)taskDragParagraphNearPoint:(NSPoint)point {
+    if (!self.checkboxesEnabled || !self.checklistReorderingEnabled) return NSMakeRange(NSNotFound, 0);
+    NSLayoutManager *layout = self.layoutManager;
+    NSPoint origin = self.textContainerOrigin;
+    NSPoint local = NSMakePoint(point.x - origin.x, point.y - origin.y);
+    NSUInteger length = self.string.length;
+    if (IsTask(self.trailingBlock) && layout.firstUnlaidCharacterIndex >= length) {
+        NSRange trailing = ParagraphAt(self.string, length);
+        if (!trailing.length) {
+            NSRect line = [self trailingListLine];
+            if (local.y >= NSMinY(line) && local.y < NSMaxY(line)) return trailing;
+        }
+    }
+    if (!length) return NSMakeRange(NSNotFound, 0);
+    // Use the y coordinate to identify the line, independently of its indentation.
+    NSUInteger glyph = [layout glyphIndexForPoint:local inTextContainer:self.textContainer];
+    if (![layout isValidGlyphIndex:glyph]) return NSMakeRange(NSNotFound, 0);
+    NSRect line = [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+    if (local.y < NSMinY(line) || local.y >= NSMaxY(line)) return NSMakeRange(NSNotFound, 0);
+    return ParagraphAt(self.string, [layout characterIndexForGlyphAtIndex:glyph]);
+}
+
+- (NSUInteger)taskDragSourceAtPoint:(NSPoint)point {
+    NSRange paragraph = [self taskDragParagraphNearPoint:point];
+    if (paragraph.location != NSNotFound &&
+        NSPointInRect(point, [self taskDragHandleForParagraph:paragraph origin:self.textContainerOrigin])) {
+        return paragraph.location;
+    }
+    return NSNotFound;
+}
+
+- (NSUInteger)taskDropTargetAtPoint:(NSPoint)point insertAfter:(BOOL *)insertAfter {
+    if (!NSPointInRect(point, self.visibleRect)) return NSNotFound;
+    NSRange target = [self taskDragParagraphNearPoint:point];
+    if (target.location == NSNotFound) return NSNotFound;
+
+    NSRange source = ParagraphAt(self.string, self.draggedTaskLocation.unsignedIntegerValue);
+    NSUInteger sourceLevel = [self listLevelForParagraph:source];
+    // A drop over a descendant is a drop after its ancestor at the source item's level.
+    BOOL overDescendant = NO;
+    while (target.location > 0 &&
+           (target.length ? NPListLevelAt(self.textStorage, target.location) : self.trailingListLevel) > sourceLevel) {
+        target = ParagraphAt(self.string, target.location - 1);
+        overDescendant = YES;
+    }
+    NSRect box = [self taskHitBoxForParagraph:target origin:self.textContainerOrigin];
+    if (NSIsEmptyRect(box)) return NSNotFound;
+    *insertAfter = overDescendant || point.y >= NSMidY(box);
+    return target.location;
+}
+
+- (void)setTaskDropIndicator:(NSRect)line {
+    if (NSEqualRects(line, _taskDropIndicator)) return;
+    [self setNeedsDisplayInRect:_taskDropIndicator];
+    _taskDropIndicator = line;
+    [self setNeedsDisplayInRect:line];
+}
+
+- (void)clearTaskDrag {
+    self.draggedTaskLocation = nil;
+    self.taskDropParagraph = NSNotFound;
+    self.taskDropIndicator = NSZeroRect;
+}
+
+- (void)showTaskDropAtPoint:(NSPoint)point {
+    BOOL after = NO;
+    NSUInteger target = [self taskDropTargetAtPoint:point insertAfter:&after];
+    if (target == self.taskDropParagraph && after == self.taskDropAfter) return;
+    self.taskDropParagraph = target;
+    self.taskDropAfter = after;
+    self.taskDropIndicator = NSZeroRect;
+    if (target == NSNotFound) return;
+
+    NSUInteger source = self.draggedTaskLocation.unsignedIntegerValue;
+    NSUInteger boundary = NSNotFound;
+    NSRange range, selection;
+    NPBlockStyle trailing;
+    NSUInteger level;
+    NPTaskListByMoving(self.textStorage, self.trailingBlock, self.trailingListLevel, self.selectedRange,
+                       source, target, after, self.sortCompletedTasks, &range, &selection, &trailing, &level, &boundary);
+    if (boundary == NSNotFound) return;
+    NSLayoutManager *layout = self.layoutManager;
+    NSRect fragment;
+    if (target == self.string.length) {
+        fragment = [self trailingListLine];
+    } else {
+        NSUInteger glyph = [layout glyphIndexForCharacterAtIndex:after ? boundary - 1 : boundary];
+        fragment = [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+    }
+    CGFloat y = self.textContainerOrigin.y + (after ? NSMaxY(fragment) : NSMinY(fragment));
+    NSRect handle = [self taskDragHandleForParagraph:ParagraphAt(self.string, source) origin:self.textContainerOrigin];
+    CGFloat left = MAX(NSMinX(self.visibleRect), NSMinX(handle));
+    CGFloat width = MAX(0, NSMaxX(self.visibleRect) - left - 10);
+    self.taskDropIndicator = NSMakeRect(left, y - 1, width, 2);
+}
+
 - (void)addTaskCursorRectForParagraph:(NSRange)paragraph origin:(NSPoint)origin visibleRect:(NSRect)visible {
     NSRect box = NSIntersectionRect(visible, [self taskHitBoxForParagraph:paragraph origin:origin]);
     if (!NSIsEmptyRect(box)) [self addCursorRect:box cursor:NSCursor.arrowCursor];
+    NSRect handle = NSIntersectionRect(visible, [self taskDragHandleForParagraph:paragraph origin:origin]);
+    if (!NSIsEmptyRect(handle)) [self addCursorRect:handle cursor:NSCursor.openHandCursor];
 }
 
 - (void)resetCursorRects {
@@ -1090,24 +1231,28 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     if (!trailing.length) [self addTaskCursorRectForParagraph:trailing origin:origin visibleRect:visible];
 }
 
-- (BOOL)setCheckboxCursorAtPoint:(NSPoint)point {
-    self.showingCheckboxCursor = self.checkboxesEnabled && [self checkboxHitRectContainsPoint:point];
-    if (self.showingCheckboxCursor) [NSCursor.arrowCursor set];
-    return self.showingCheckboxCursor;
+- (BOOL)setTaskControlCursorAtPoint:(NSPoint)point {
+    NSCursor *cursor = nil;
+    if (self.checkboxesEnabled && [self checkboxHitRectContainsPoint:point]) cursor = NSCursor.arrowCursor;
+    else if ([self taskDragSourceAtPoint:point] != NSNotFound) cursor = NSCursor.openHandCursor;
+    self.showingTaskControlCursor = cursor != nil;
+    [cursor set];
+    return self.showingTaskControlCursor;
 }
 
 - (void)cursorUpdate:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    if (![self setCheckboxCursorAtPoint:point]) [super cursorUpdate:event];
+    if (![self setTaskControlCursorAtPoint:point]) [super cursorUpdate:event];
 }
 
 - (void)mouseMoved:(NSEvent *)event {
-    BOOL wasOverCheckbox = self.showingCheckboxCursor;
+    BOOL wasOverTaskControl = self.showingTaskControlCursor;
     [super mouseMoved:event];
     // Cursor-update events can skip transitions inside the text view's tracking area.
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    if (![self setCheckboxCursorAtPoint:point] && wasOverCheckbox &&
-        NSCursor.currentCursor == NSCursor.arrowCursor && NSPointInRect(point, self.visibleRect)) {
+    if (![self setTaskControlCursorAtPoint:point] && wasOverTaskControl &&
+        (NSCursor.currentCursor == NSCursor.arrowCursor || NSCursor.currentCursor == NSCursor.openHandCursor) &&
+        NSPointInRect(point, self.visibleRect)) {
         [NSCursor.IBeamCursor set];
     }
 }
@@ -1118,11 +1263,60 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     if (sizeChanged && self.checkboxesEnabled) [self.window invalidateCursorRectsForView:self];
 }
 
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (!self.window && self.draggedTaskLocation) [self clearTaskDrag];
+}
+
 - (void)mouseDown:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    NSUInteger grip = [self taskDragSourceAtPoint:point];
+    if (grip != NSNotFound && self.isEditable && !self.hasMarkedText && event.clickCount == 1) {
+        [self clearTaskDrag];
+        self.draggedTaskLocation = @(grip);
+        [NSCursor.closedHandCursor set];
+        return;
+    }
     NSPoint origin = self.textContainerOrigin;
     if (self.checkboxesEnabled && event.clickCount == 1 && [self toggleTaskAtPoint:point origin:origin]) return;
     [super mouseDown:event];
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    if (!self.draggedTaskLocation) {
+        [super mouseDragged:event];
+        return;
+    }
+    [self autoscroll:event];
+    [self showTaskDropAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    if (!self.draggedTaskLocation) {
+        [super mouseUp:event];
+        return;
+    }
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    BOOL after = NO;
+    NSUInteger target = [self taskDropTargetAtPoint:point insertAfter:&after];
+    NSUInteger source = self.draggedTaskLocation.unsignedIntegerValue;
+    [self clearTaskDrag];
+    if (![self setTaskControlCursorAtPoint:point]) {
+        NSCursor *cursor = NSPointInRect(point, self.visibleRect) ? NSCursor.IBeamCursor : NSCursor.arrowCursor;
+        [cursor set];
+    }
+    if (target == NSNotFound) return;
+
+    NPBlockStyle trailing = self.trailingBlock;
+    NSUInteger level = self.trailingListLevel;
+    NSRange selection = self.selectedRange;
+    NSRange range = NSMakeRange(0, 0);
+    NSAttributedString *replacement = NPTaskListByMoving(self.textStorage, trailing, level, selection,
+        source, target, after, self.sortCompletedTasks, &range, &selection, &trailing, &level, NULL);
+    if (replacement) {
+        [self replaceRange:range withAttributedText:replacement trailingBlock:trailing listLevel:level
+                 selection:selection actionName:@"Reorder Checklist Item"];
+    }
 }
 
 - (BOOL)toggleTaskAtPoint:(NSPoint)point origin:(NSPoint)origin {

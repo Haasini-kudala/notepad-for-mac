@@ -607,6 +607,81 @@ static void TestNewCheckboxSorting(NPLiveEditor *editor) {
     puts("PASS new checkbox sorting");
 }
 
+static void TestChecklistMoves(void) {
+    NSString *source = @"Intro\n- [ ] **Alpha**\n    - [x] Child\n        - [ ] Grandchild\n"
+                        "- [ ] Bravo\n    - [ ] Other child\n- [x] Done\n\n- [ ] Elsewhere";
+    NPBlockStyle trailing;
+    NSUInteger level;
+    NSAttributedString *document = NPDecodeMarkdownWithListLevel(source, &trailing, &level);
+    NSUInteger alpha = [document.string rangeOfString:@"Alpha"].location;
+    NSUInteger bravo = [document.string rangeOfString:@"Bravo"].location;
+    NSUInteger child = [document.string rangeOfString:@"Child"].location;
+    NSUInteger otherChild = [document.string rangeOfString:@"Other child"].location;
+    NSUInteger done = [document.string rangeOfString:@"Done"].location;
+    NSUInteger elsewhere = [document.string rangeOfString:@"Elsewhere"].location;
+    NSRange selection = NSMakeRange(child + 2, 3);
+    NSRange replacementRange, newSelection;
+    NPBlockStyle newTrailing;
+    NSUInteger newLevel, insertion;
+    NSAttributedString *replacement = NPTaskListByMoving(document, trailing, level, selection, alpha, bravo, YES, YES,
+        &replacementRange, &newSelection, &newTrailing, &newLevel, &insertion);
+    Expect(replacement != nil && insertion == done,
+           @"Moving after a sibling points to the boundary after its entire subtree.");
+    NSMutableAttributedString *moved = [document mutableCopy];
+    [moved replaceCharactersInRange:replacementRange withAttributedString:replacement];
+    NSString *expected = @"Intro\n- [ ] Bravo\n    - [ ] Other child\n- [ ] **Alpha**\n    - [x] Child\n"
+                          "        - [ ] Grandchild\n- [x] Done\n\n- [ ] Elsewhere";
+    Expect([NPEncodeMarkdownWithListLevel(moved, newTrailing, newLevel) isEqualToString:expected],
+           @"Reordering keeps the whole subtree, inline formatting, checkbox states, and surrounding text.");
+    NSUInteger movedChild = [moved.string rangeOfString:@"Child"].location;
+    Expect(NSEqualRanges(newSelection, NSMakeRange(movedChild + 2, 3)),
+           @"The selection follows the moved child.");
+
+    Expect(!NPTaskListByMoving(document, trailing, level, selection, alpha, bravo, NO, YES,
+                               &replacementRange, &newSelection, &newTrailing, &newLevel, NULL) &&
+           !NPTaskListByMoving(document, trailing, level, selection, alpha, child, YES, YES,
+                               &replacementRange, &newSelection, &newTrailing, &newLevel, NULL) &&
+           !NPTaskListByMoving(document, trailing, level, selection, child, otherChild, NO, YES,
+                               &replacementRange, &newSelection, &newTrailing, &newLevel, NULL) &&
+           !NPTaskListByMoving(document, trailing, level, selection, alpha, elsewhere, YES, YES,
+                               &replacementRange, &newSelection, &newTrailing, &newLevel, NULL),
+           @"Dragging to the current slot, a child, another parent, or a separate list leaves the document intact.");
+    Expect(!NPTaskListByMoving(document, trailing, level, selection, alpha, done, YES, YES,
+                               &replacementRange, &newSelection, &newTrailing, &newLevel, &insertion) &&
+           insertion == NSNotFound,
+           @"Sorted checklists reject drag destinations in the opposite completion group.");
+    replacement = NPTaskListByMoving(document, trailing, level, selection, done, alpha, NO, NO,
+        &replacementRange, &newSelection, &newTrailing, &newLevel, &insertion);
+    Expect(replacement != nil && insertion == alpha && [replacement.string hasPrefix:@"Done\nAlpha"] &&
+           BlockAt(replacement, 0) == NPBlockTaskChecked,
+           @"An upward drag can cross completion states when sorting is off and keeps the item's checked state.");
+
+    source = @"- [x] Done one\n- [ ] Open one\n- [ ] Open two\n- [x] Done two\n- [ ] Open three";
+    document = NPDecodeMarkdownWithListLevel(source, &trailing, &level);
+    NSUInteger openTwo = [document.string rangeOfString:@"Open two"].location;
+    NSUInteger openThree = [document.string rangeOfString:@"Open three"].location;
+    replacement = NPTaskListByMoving(document, trailing, level, NSMakeRange(0, 0), openThree, openTwo, NO, YES,
+        &replacementRange, &newSelection, &newTrailing, &newLevel, NULL);
+    expected = @"- [ ] Open one\n- [ ] Open three\n- [ ] Open two\n- [x] Done one\n- [x] Done two";
+    Expect(replacement != nil && [NPEncodeMarkdownWithListLevel(replacement, newTrailing, newLevel) isEqualToString:expected],
+           @"Dragging within an unsorted group brings unfinished items above completed items and preserves the other group's order.");
+
+    source = @"Intro\r- [ ] Top\n- [ ] \n    - [ ] Child\r\n- [x] Done";
+    document = NPDecodeMarkdownWithListLevel(source, &trailing, &level);
+    NSUInteger top = [document.string rangeOfString:@"Top"].location;
+    NSUInteger emptyParent = top + [@"Top\n" length];
+    replacement = NPTaskListByMoving(document, trailing, level, NSMakeRange(emptyParent, 0), emptyParent, top, NO, YES,
+        &replacementRange, &newSelection, &newTrailing, &newLevel, NULL);
+    Expect(replacement != nil, @"An empty task can move together with its child.");
+    moved = [document mutableCopy];
+    [moved replaceCharactersInRange:replacementRange withAttributedString:replacement];
+    expected = @"Intro\r- [ ] \r\n    - [ ] Child\n- [ ] Top\r\n- [x] Done";
+    Expect([NPEncodeMarkdownWithListLevel(moved, newTrailing, newLevel) isEqualToString:expected] &&
+           NSEqualRanges(newSelection, NSMakeRange([@"Intro\r" length], 0)),
+           @"Moving an empty parent after a bare CR preserves its paragraph and maps its caret.");
+    puts("PASS checklist moves");
+}
+
 static void TestMarkdownAndSnapshots(void) {
     NPBlockStyle trailing = NPBlockBody;
     NSUInteger trailingLevel = 0;
@@ -655,6 +730,7 @@ static void TestSettingsDefaults(void) {
     Expect(![defaults boolForKey:NPMarkdownDefaultsKey] && ![defaults boolForKey:NPCheckboxesDefaultsKey] &&
            ![defaults boolForKey:NPSortCompletedDefaultsKey] && ![defaults boolForKey:NPRestoreTabsDefaultsKey] &&
            ![defaults boolForKey:NPAlwaysShowTabsDefaultsKey] && ![defaults boolForKey:NPSpellCheckDefaultsKey] &&
+           [[defaults objectForKey:NPReorderChecklistItemsDefaultsKey] isEqual:@NO] &&
            [[defaults objectForKey:NPShowTabsInSidebarDefaultsKey] isEqual:@NO] &&
            [[defaults objectForKey:NPDragToReorderTabsDefaultsKey] isEqual:@NO] &&
            [[defaults objectForKey:NPClickablePastedURLsDefaultsKey] isEqual:@NO],
@@ -807,6 +883,30 @@ static NSButton *SettingsSwitchInView(NSView *view, NSString *key) {
         if (button) return button;
     }
     return nil;
+}
+
+static void TestChecklistDragSetting(void) {
+    NSString *suite = NSUUID.UUID.UUIDString;
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NPRegisterSettingsDefaults(defaults);
+    NPSettingsViewController *settings = [[NPSettingsViewController alloc] initWithDefaults:defaults
+        settingsChanged:^{} wordWrapChanged:^(BOOL wrap){}];
+    [settings refreshWithWordWrap:NO];
+    NSButton *checkboxes = SettingsSwitchInView(settings.view, NPCheckboxesDefaultsKey);
+    NSButton *reorder = SettingsSwitchInView(settings.view, NPReorderChecklistItemsDefaultsKey);
+    Expect(checkboxes != nil && reorder != nil && !reorder.enabled && reorder.state == NSControlStateValueOff,
+           @"Checklist reordering starts off and depends on Checkboxes.");
+
+    checkboxes.state = NSControlStateValueOn;
+    [checkboxes sendAction:checkboxes.action to:checkboxes.target];
+    Expect(reorder.enabled, @"Enabling Checkboxes makes the drag setting available.");
+    reorder.state = NSControlStateValueOn;
+    [reorder sendAction:reorder.action to:reorder.target];
+    checkboxes.state = NSControlStateValueOff;
+    [checkboxes sendAction:checkboxes.action to:checkboxes.target];
+    Expect(!reorder.enabled && [defaults boolForKey:NPReorderChecklistItemsDefaultsKey],
+           @"Disabling Checkboxes deactivates reordering without discarding the preference.");
+    [defaults removePersistentDomainForName:suite];
 }
 
 static void TestTabSidebarSettings(void) {
@@ -1058,6 +1158,7 @@ int main(void) {
         [window makeFirstResponder:editor];
 
         TestSettingsDefaults();
+        TestChecklistDragSetting();
         TestTabSidebarSettings();
         TestTabStripLayout();
         TestTabSidebarLayout();
@@ -1071,6 +1172,7 @@ int main(void) {
         TestListNesting(editor);
         TestCheckboxes(editor);
         TestNewCheckboxSorting(editor);
+        TestChecklistMoves();
         TestCheckboxCursors(editor);
         TestScrolledCheckboxCursor();
         TestMarkdownAndSnapshots();
