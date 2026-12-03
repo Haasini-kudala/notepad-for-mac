@@ -28,6 +28,8 @@ extern NSString *const NPAlwaysShowTabsDefaultsKey;
 extern NSString *const NPSpellCheckDefaultsKey;
 
 void NPRegisterSettingsDefaults(NSUserDefaults *defaults);
+// nil selects Monospaced, an empty name selects System, and other names identify an installed face.
+NSString * _Nullable NPPreferredEditorFontName(NSUserDefaults *defaults);
 
 @interface NPSettingsViewController : NSViewController
 - (instancetype)initWithDefaults:(NSUserDefaults *)defaults

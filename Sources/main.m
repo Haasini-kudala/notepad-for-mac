@@ -102,7 +102,6 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic, strong) NSMenuItem *pasteMarkdownItem;
 @property (nonatomic) NPTheme theme;
 @property (nonatomic) CGFloat editorTextSize;
-@property (nonatomic) NPFontChoice fontChoice;
 @property (nonatomic) BOOL markdownEnabled;
 @property (nonatomic) BOOL checkboxesEnabled;
 @property (nonatomic) BOOL sortsCompletedTasks;
@@ -335,8 +334,6 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     NSInteger savedTheme = [defaults integerForKey:NPThemeDefaultsKey];
     self.theme = savedTheme >= NPThemeSystem && savedTheme <= NPThemePaper ? (NPTheme)savedTheme : NPThemeSystem;
     self.editorTextSize = NPConstrainEditorTextSize([defaults doubleForKey:NPTextSizeDefaultsKey]);
-    NSInteger savedFont = [defaults integerForKey:NPFontDefaultsKey];
-    self.fontChoice = savedFont >= NPFontComicSans && savedFont <= NPFontMonospaced ? (NPFontChoice)savedFont : NPFontSystem;
     self.markdownEnabled = [defaults boolForKey:NPMarkdownDefaultsKey];
     self.checkboxesEnabled = [defaults boolForKey:NPCheckboxesDefaultsKey];
     self.sortsCompletedTasks = [defaults boolForKey:NPSortCompletedDefaultsKey];
@@ -422,13 +419,15 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [self.settingsTab setNeedsDisplay:YES];
 }
 
-- (NSString *)preferredEditorFontName {
-    if (self.fontChoice == NPFontMonospaced) return nil;
-    return self.fontChoice == NPFontComicSans ? NPComicSansFontName() ?: @"" : @"";
+- (void)fontSetChanged:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self applyEditorTypography];
+        [self.settingsController refreshWithWordWrap:self.session.wrapsLines];
+    });
 }
 
 - (void)applyEditorTypography {
-    NSString *fontName = [self preferredEditorFontName];
+    NSString *fontName = NPPreferredEditorFontName(NSUserDefaults.standardUserDefaults);
     for (NSScrollView *scroll in self.editors.allValues) {
         [(NPLiveEditor *)scroll.documentView configureTextSize:self.editorTextSize fontName:fontName];
     }
@@ -531,6 +530,8 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(fontSetChanged:)
+                                               name:NSFontSetChangedNotification object:nil];
     [self applyTheme];
     [self makeWindow];
     if (self.session.notes.count == 0) [self.session.notes addObject:[[NPNote alloc] init]];
@@ -638,7 +639,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     text.continuousSpellCheckingEnabled = NO;
     text.grammarCheckingEnabled = NO;
     text.smartInsertDeleteEnabled = NO;
-    [text configureTextSize:self.editorTextSize fontName:[self preferredEditorFontName]];
+    [text configureTextSize:self.editorTextSize fontName:NPPreferredEditorFontName(NSUserDefaults.standardUserDefaults)];
     [self configureEditorFeatures:text];
     text.backgroundColor = [self editorBackground];
     text.textColor = NSColor.textColor;

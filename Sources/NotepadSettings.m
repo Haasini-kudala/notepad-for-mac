@@ -11,6 +11,25 @@ NSString *const NPRestoreTabsDefaultsKey = @"NotepadRestoreTabs";
 NSString *const NPAlwaysShowTabsDefaultsKey = @"NotepadAlwaysShowTabs";
 NSString *const NPSpellCheckDefaultsKey = @"NotepadSpellCheck";
 
+static id StoredFontChoice(NSUserDefaults *defaults) {
+    id choice = [defaults objectForKey:NPFontDefaultsKey];
+    if ([choice isEqual:@(NPFontComicSans)]) {
+        // Earlier versions stored Comic Sans as a number instead of its family name.
+        NSString *name = NPComicSansFontName();
+        NSFont *font = name ? [NSFont fontWithName:name size:NPDefaultEditorTextSize()] : nil;
+        return font.familyName ?: @(NPFontSystem);
+    }
+    return choice ?: @(NPFontSystem);
+}
+
+NSString *NPPreferredEditorFontName(NSUserDefaults *defaults) {
+    id choice = StoredFontChoice(defaults);
+    if ([choice isEqual:@(NPFontMonospaced)]) return nil;
+    if (![choice isKindOfClass:NSString.class]) return @"";
+    NSFont *font = [NSFontManager.sharedFontManager fontWithFamily:choice traits:0 weight:5 size:NPDefaultEditorTextSize()];
+    return font.fontName ?: @"";
+}
+
 void NPRegisterSettingsDefaults(NSUserDefaults *defaults) {
     [defaults registerDefaults:@{
         NPThemeDefaultsKey: @(NPThemeSystem),
@@ -322,6 +341,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 @property (nonatomic, strong) NPSettingsToggle *automaticUpdateChecksSwitch;
 @property (nonatomic, strong) NSPopUpButton *themePopup;
 @property (nonatomic, strong) NSPopUpButton *fontPopup;
+@property (nonatomic, copy) NSArray<NSString *> *fontFamilies;
 @property (nonatomic, strong) NSTextField *textSizeLabel;
 @property (nonatomic, strong) NSStepper *textSizeStepper;
 @property (nonatomic, strong) NSArray<NPSettingsSection *> *sections;
@@ -577,13 +597,14 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     self.themePopup.action = @selector(changeTheme:);
 
     self.fontPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [self.fontPopup addItemsWithTitles:@[@"System", @"Monospaced", @"Comic Sans MS"]];
-    self.fontPopup.itemArray[0].tag = NPFontSystem;
-    self.fontPopup.itemArray[1].tag = NPFontMonospaced;
-    self.fontPopup.itemArray[2].tag = NPFontComicSans;
     self.fontPopup.autoenablesItems = NO;
     self.fontPopup.target = self;
     self.fontPopup.action = @selector(changeFont:);
+    self.fontPopup.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSView *fontRow = SettingsRow(@"textformat", @"Font", @"Choose the typeface for your notes.", self.fontPopup);
+    [self.fontPopup setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
+                                             forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [self.fontPopup.widthAnchor constraintLessThanOrEqualToConstant:150].active = YES;
 
     self.textSizeLabel = [NSTextField labelWithString:@""];
     self.textSizeLabel.alignment = NSTextAlignmentRight;
@@ -605,7 +626,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 
     return @[
         SettingsRow(@"circle.lefthalf.filled", @"Theme", @"Choose a window and editor appearance.", self.themePopup),
-        SettingsRow(@"textformat", @"Font", @"Choose the typeface for your notes.", self.fontPopup),
+        fontRow,
         SettingsRow(@"textformat.size", @"Text size", @"Set the size of text in the editor.", textSize),
     ];
 }
@@ -634,13 +655,28 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     NSInteger themeIndex = theme >= NPThemeSystem && theme <= NPThemePaper ? theme : NPThemeSystem;
     [self.themePopup selectItemAtIndex:themeIndex];
 
-    NSInteger font = [self.defaults integerForKey:NPFontDefaultsKey];
-    NSMenuItem *comicSans = [self.fontPopup.menu itemWithTag:NPFontComicSans];
-    comicSans.enabled = NPComicSansFontName() != nil;
-    if (![self.fontPopup.menu itemWithTag:font].enabled) font = NPFontSystem;
-    [self.fontPopup selectItemWithTag:font];
+    [self refreshFontPicker];
 
     [self displayTextSize:NPConstrainEditorTextSize([self.defaults doubleForKey:NPTextSizeDefaultsKey])];
+}
+
+- (void)refreshFontPicker {
+    NSArray<NSString *> *families = NSFontManager.sharedFontManager.availableFontFamilies;
+    if (![self.fontFamilies isEqualToArray:families]) {
+        self.fontFamilies = families;
+        [self.fontPopup removeAllItems];
+        [self.fontPopup addItemWithTitle:@"System"];
+        self.fontPopup.lastItem.representedObject = @(NPFontSystem);
+        [self.fontPopup addItemWithTitle:@"Monospaced"];
+        self.fontPopup.lastItem.representedObject = @(NPFontMonospaced);
+        [self.fontPopup.menu addItem:NSMenuItem.separatorItem];
+        for (NSString *family in [families sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
+            NSMenuItem *item = [self.fontPopup.menu addItemWithTitle:family action:nil keyEquivalent:@""];
+            item.representedObject = family;
+        }
+    }
+    NSInteger index = [self.fontPopup indexOfItemWithRepresentedObject:StoredFontChoice(self.defaults)];
+    [self.fontPopup selectItemAtIndex:index < 0 ? 0 : index];
 }
 
 - (void)displayTextSize:(CGFloat)size {
@@ -665,7 +701,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 }
 
 - (void)changeFont:(NSPopUpButton *)sender {
-    [self.defaults setInteger:sender.selectedItem.tag forKey:NPFontDefaultsKey];
+    [self.defaults setObject:sender.selectedItem.representedObject forKey:NPFontDefaultsKey];
     self.settingsChanged();
 }
 
