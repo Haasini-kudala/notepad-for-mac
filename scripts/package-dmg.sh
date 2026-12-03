@@ -27,9 +27,10 @@ fi
 mkdir -p "$build_directory"
 output="$build_directory/$filename"
 [[ ! -d "$output" && ! -L "$output" ]] || fail "Move the existing directory or link at $output before packaging."
-work="$(mktemp -d "$build_directory/.notepad-dmg.XXXXXXXX")"
-contents="$work/contents"
-app="$contents/Notepad.app"
+background="$project_directory/Resources/InstallerBackground.png"
+# Keep staging in the system temporary directory to avoid Finder metadata from synced workspaces.
+work="$(mktemp -d "${TMPDIR:-/tmp}/notepad-dmg.XXXXXXXX")"
+app="$work/Notepad.app"
 image="$work/$filename"
 mountpoint="$work/mounted"
 mounted=false
@@ -45,16 +46,33 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-mkdir "$contents" "$mountpoint"
+mkdir "$mountpoint"
 NOTEPAD_SIGN_IDENTITY="$sign_identity" "$project_directory/scripts/build.sh" --universal "$app"
-ln -s /Applications "$contents/Applications"
 
 if [[ "$release" == true ]]; then
     # Apple's Developer ID Application certificate extension.
     codesign --verify --strict --all-architectures \
         -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
 fi
-hdiutil create -fs HFS+ -volname Notepad -srcfolder "$contents" -format UDZO "$image"
+python3 -m pip --isolated --disable-pip-version-check install --quiet \
+    --require-hashes --only-binary=:all: --no-cache-dir --target "$work/layout-tools" \
+    -r "$project_directory/scripts/installer-requirements.txt"
+# Backport the Finder background fix from dmgbuild 1.6.7 for the system Python 3.9.
+# Keep the background alias and omit the bookmark that causes Finder to discard the view options.
+python3 - "$work/layout-tools/dmgbuild/core.py" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1])
+code = source.read_text(encoding="utf-8")
+bookmark = "            background_bmk = Bookmark.for_file(path_in_image)\n"
+if code.count(bookmark) != 1:
+    raise SystemExit("Recheck the dmgbuild Finder bookmark workaround for this version.")
+source.write_text(code.replace(bookmark, ""), encoding="utf-8")
+PY
+PYTHONPATH="$work/layout-tools" PYTHONNOUSERSITE=1 python3 -m dmgbuild \
+    -s "$project_directory/scripts/installer-layout.py" \
+    -D "app=$app" -D "background=$background" "Notepad Installer" "$image"
 if [[ "$release" == true ]]; then
     codesign --timestamp --sign "$NOTEPAD_SIGN_IDENTITY" "$image"
     xcrun notarytool submit "$image" --keychain-profile "$NOTEPAD_NOTARY_PROFILE" \
@@ -73,6 +91,19 @@ hdiutil verify "$image"
 hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" "$image"
 mounted=true
 [[ "$(readlink "$mountpoint/Applications")" == /Applications ]] || fail 'The disk image is missing its Applications shortcut.'
+[[ -s "$mountpoint/.DS_Store" ]] && cmp -s "$background" "$mountpoint/.background.png" ||
+    fail 'The disk image is missing its Finder window layout or background.'
+PYTHONPATH="$work/layout-tools" PYTHONNOUSERSITE=1 python3 - "$mountpoint/.DS_Store" <<'PY'
+import sys
+from ds_store import DSStore
+
+with DSStore.open(sys.argv[1], "r") as store:
+    view = store["."]["icvp"]
+    if view["textSize"] > 16:
+        raise SystemExit("Finder ignores the installer layout when icon labels exceed 16 points.")
+    if view["backgroundType"] != 2 or not view.get("backgroundImageAlias"):
+        raise SystemExit("The installer icon view is missing its background picture.")
+PY
 codesign --verify --deep --strict --all-architectures "$mountpoint/Notepad.app"
 architectures="$(xcrun lipo -archs "$mountpoint/Notepad.app/Contents/MacOS/Notepad")"
 [[ " $architectures " == *" arm64 "* && " $architectures " == *" x86_64 "* ]] ||
