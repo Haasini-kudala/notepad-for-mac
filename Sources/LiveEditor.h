@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL checkboxesEnabled;
 - (void)configureMarkdownEnabled:(BOOL)markdownEnabled checkboxesEnabled:(BOOL)checkboxesEnabled
                sortCompletedTasks:(BOOL)sortCompletedTasks;
+- (void)configureClickablePastedURLs:(BOOL)enabled;
 - (void)loadDocument:(NSAttributedString *)document trailingBlock:(NPBlockStyle)trailingBlock
           listLevel:(NSUInteger)listLevel;
 - (NSDictionary *)formattingSnapshot;

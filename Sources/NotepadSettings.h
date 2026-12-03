@@ -26,6 +26,7 @@ extern NSString *const NPSortCompletedDefaultsKey;
 extern NSString *const NPRestoreTabsDefaultsKey;
 extern NSString *const NPAlwaysShowTabsDefaultsKey;
 extern NSString *const NPSpellCheckDefaultsKey;
+extern NSString *const NPClickablePastedURLsDefaultsKey;
 
 void NPRegisterSettingsDefaults(NSUserDefaults *defaults);
 // nil selects Monospaced, an empty name selects System, and other names identify an installed face.

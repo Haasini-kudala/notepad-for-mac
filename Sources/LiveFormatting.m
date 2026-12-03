@@ -3,6 +3,7 @@
 NSAttributedStringKey const NPBlockStyleAttribute = @"com.kudala.notepad.blockStyle";
 NSAttributedStringKey const NPInlineStyleAttribute = @"com.kudala.notepad.inlineStyle";
 NSAttributedStringKey const NPLinkDestinationAttribute = @"com.kudala.notepad.linkDestination";
+NSAttributedStringKey const NPPastedLinkDestinationAttribute = @"com.kudala.notepad.pastedLinkDestination";
 NSAttributedStringKey const NPCodeInfoAttribute = @"com.kudala.notepad.codeInfo";
 NSAttributedStringKey const NPListLevelAttribute = @"com.kudala.notepad.listLevel";
 const NSUInteger NPMaxListLevel = 8;
@@ -23,7 +24,7 @@ static BOOL ReadUnsignedNumber(id value, NSUInteger *number) {
 }
 
 static BOOL IsFormattingValueValid(NSAttributedStringKey attribute, id value) {
-    if ([attribute isEqualToString:NPLinkDestinationAttribute]) {
+    if ([attribute isEqualToString:NPLinkDestinationAttribute] || [attribute isEqualToString:NPPastedLinkDestinationAttribute]) {
         return [value isKindOfClass:NSString.class] && [value length] != 0;
     }
     if ([attribute isEqualToString:NPCodeInfoAttribute]) {
@@ -70,17 +71,23 @@ NSDictionary<NSString *, id> *NPFormattingSnapshot(NSAttributedString *text, NPB
     NSArray<NSArray *> *blocks = FormattingRuns(text, NPBlockStyleAttribute);
     NSArray<NSArray *> *inlines = FormattingRuns(text, NPInlineStyleAttribute);
     NSArray<NSArray *> *links = FormattingRuns(text, NPLinkDestinationAttribute);
+    NSArray<NSArray *> *pastedLinks = FormattingRuns(text, NPPastedLinkDestinationAttribute);
     NSArray<NSArray *> *codeInfo = FormattingRuns(text, NPCodeInfoAttribute);
     NSArray<NSArray *> *listLevels = FormattingRuns(text, NPListLevelAttribute);
     if (blocks.count) snapshot[@"blocks"] = blocks;
     if (inlines.count) snapshot[@"inlines"] = inlines;
     if (links.count) snapshot[@"links"] = links;
+    if (pastedLinks.count) snapshot[@"pastedLinks"] = pastedLinks;
     if (codeInfo.count) snapshot[@"codeInfo"] = codeInfo;
     if (listLevels.count) snapshot[@"listLevels"] = listLevels;
     if (trailingBlock != NPBlockBody && trailingBlock <= NPBlockCode) {
         snapshot[@"trailingBlock"] = @(trailingBlock);
     }
     return snapshot;
+}
+
+BOOL NPHasMarkdownFormatting(NSDictionary *snapshot) {
+    return snapshot.count > (snapshot[@"pastedLinks"] != nil);
 }
 
 NSMutableAttributedString *NPTextWithFormatting(NSString *text, NSDictionary *snapshot, NPBlockStyle *trailingBlock) {
@@ -91,6 +98,7 @@ NSMutableAttributedString *NPTextWithFormatting(NSString *text, NSDictionary *sn
     RestoreFormattingRuns(styledText, NPBlockStyleAttribute, snapshot[@"blocks"]);
     RestoreFormattingRuns(styledText, NPInlineStyleAttribute, snapshot[@"inlines"]);
     RestoreFormattingRuns(styledText, NPLinkDestinationAttribute, snapshot[@"links"]);
+    RestoreFormattingRuns(styledText, NPPastedLinkDestinationAttribute, snapshot[@"pastedLinks"]);
     RestoreFormattingRuns(styledText, NPCodeInfoAttribute, snapshot[@"codeInfo"]);
     RestoreFormattingRuns(styledText, NPListLevelAttribute, snapshot[@"listLevels"]);
     NSUInteger block;

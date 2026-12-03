@@ -108,6 +108,7 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic) BOOL restoresTabs;
 @property (nonatomic) BOOL alwaysShowsTabs;
 @property (nonatomic) BOOL spellCheckingEnabled;
+@property (nonatomic) BOOL clickablePastedURLs;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NPTab *> *tabViews;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSScrollView *> *editors;
 @property (nonatomic, strong) NSMutableArray<NSString *> *pendingOpenPaths;
@@ -340,6 +341,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     self.restoresTabs = [defaults boolForKey:NPRestoreTabsDefaultsKey];
     self.alwaysShowsTabs = [defaults boolForKey:NPAlwaysShowTabsDefaultsKey];
     self.spellCheckingEnabled = [defaults boolForKey:NPSpellCheckDefaultsKey];
+    self.clickablePastedURLs = [defaults boolForKey:NPClickablePastedURLsDefaultsKey];
 }
 
 - (void)updateFormattingMenus {
@@ -360,6 +362,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [editor configureMarkdownEnabled:self.markdownEnabled
                    checkboxesEnabled:self.checkboxesEnabled
                   sortCompletedTasks:self.sortsCompletedTasks];
+    [editor configureClickablePastedURLs:self.clickablePastedURLs];
 }
 
 - (void)configureSpellChecking:(NSTextView *)text {
@@ -1093,7 +1096,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         panel.directoryURL = url.URLByDeletingLastPathComponent;
         panel.nameFieldStringValue = url.lastPathComponent;
     } else {
-        panel.nameFieldStringValue = note.formatting.count ? @"Untitled.md" : @"Untitled.txt";
+        panel.nameFieldStringValue = NPHasMarkdownFormatting(note.formatting) ? @"Untitled.md" : @"Untitled.txt";
     }
     if ([panel runModal] == NSModalResponseOK) [self writeNote:note toURL:panel.URL.URLByResolvingSymlinksInPath];
 }
@@ -1103,7 +1106,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     NSString *content = note.text;
     BOOL markdownFile = NPPathUsesMarkdown(url.path);
     BOOL preservesMarkdownSource = note.needsMarkdownImport || (!NPPathUsesMarkdown(note.filePath) && !self.markdownEnabled);
-    if (markdownFile && (note.formatting.count || !preservesMarkdownSource)) {
+    if (markdownFile && (NPHasMarkdownFormatting(note.formatting) || !preservesMarkdownSource)) {
         NPBlockStyle trailing = NPBlockBody;
         NSAttributedString *document = NPTextWithFormatting(note.text, note.formatting, &trailing);
         content = NPEncodeMarkdownWithOptions(document, trailing, SavedListLevel(note.formatting), preservesMarkdownSource);

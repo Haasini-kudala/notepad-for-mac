@@ -10,6 +10,7 @@ NSString *const NPSortCompletedDefaultsKey = @"NotepadSortCompleted";
 NSString *const NPRestoreTabsDefaultsKey = @"NotepadRestoreTabs";
 NSString *const NPAlwaysShowTabsDefaultsKey = @"NotepadAlwaysShowTabs";
 NSString *const NPSpellCheckDefaultsKey = @"NotepadSpellCheck";
+NSString *const NPClickablePastedURLsDefaultsKey = @"NotepadClickablePastedURLs";
 
 static id StoredFontChoice(NSUserDefaults *defaults) {
     id choice = [defaults objectForKey:NPFontDefaultsKey];
@@ -41,6 +42,7 @@ void NPRegisterSettingsDefaults(NSUserDefaults *defaults) {
         NPRestoreTabsDefaultsKey: @NO,
         NPAlwaysShowTabsDefaultsKey: @NO,
         NPSpellCheckDefaultsKey: @NO,
+        NPClickablePastedURLsDefaultsKey: @NO,
     }];
 }
 
@@ -551,11 +553,12 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     self.wrapSwitch.target = self;
     self.wrapSwitch.action = @selector(changeWrap:);
     NPSettingsToggle *spellCheck = [self switchWithKey:NPSpellCheckDefaultsKey];
+    NPSettingsToggle *pastedURLs = [self switchWithKey:NPClickablePastedURLsDefaultsKey];
     NPSettingsToggle *restore = [self switchWithKey:NPRestoreTabsDefaultsKey];
     restore.toolTip = @"Saved drafts can still be recovered from the File menu.";
     NPSettingsToggle *showTabs = [self switchWithKey:NPAlwaysShowTabsDefaultsKey];
     showTabs.toolTip = @"The tab bar still appears when more than one tab is open.";
-    self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, spellCheck, restore, showTabs];
+    self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, spellCheck, pastedURLs, restore, showTabs];
     self.automaticUpdateChecksSwitch = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     self.automaticUpdateChecksSwitch.identifier = @"NotepadAutomaticUpdates";
 
@@ -565,6 +568,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
                 SettingsRow(@"text.alignleft", @"Markdown formatting", @"Use headings, emphasis, and lists in your notes.", markdown),
                 SettingsRow(@"arrow.turn.down.left", @"Wrap long lines", @"Read long lines without scrolling sideways.", self.wrapSwitch),
                 SettingsRow(@"text.badge.checkmark", @"Check spelling as you type", @"Show spelling hints and keep your words as typed.", spellCheck),
+                SettingsRow(@"link", @"Make pasted URLs clickable", @"Turn pasted web addresses into links.", pastedURLs),
             ]),
             SettingsGroup(@"Checklists", @"checkmark.square", @[
                 SettingsRow(@"checkmark.square", @"Checkboxes", @"Turn checklist markers into clickable tasks.", checkboxes),
