@@ -31,7 +31,7 @@ The app is written in Objective-C using AppKit and Foundation. Notes are stored 
 
 ## Updates
 
-Choose **Notepad → Check for Updates…** to look for a new version. With **Automatically check for updates** enabled in Settings, Notepad checks when it opens and periodically while it runs. If a background check finds a new version, a download button appears in the title bar. Click it to review and install the update.
+Choose **Notepad → Check for Updates…** to look for a new version. With **Automatically check for updates** enabled in Settings, Notepad checks when it opens and periodically while it runs. If a background check finds a new version, a download button appears in the title bar. The update dialog shows the version’s release notes when available.
 
 If your copy of Notepad predates the update menu, install the newer app from a disk image once.
 
