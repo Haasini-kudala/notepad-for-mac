@@ -14,7 +14,7 @@ This started as something I built for myself. I’m sharing it for anyone who wa
 
 ## Settings and writing
 
-Notepad starts with plain text and the system appearance. Open **Notepad → Settings…** or press **⌘,** to choose what to enable.
+Notepad starts with plain text and the system appearance. Choose **Notepad → Settings…** or press **⌘,** to open the Settings tab. Choose a category to find its controls. Press **⌘W** while viewing Settings to return to your note.
 
 - **Markdown formatting** enables live Markdown, the corresponding Format commands, and Paste as Markdown.
 - **Checkboxes** enables interactive task lists independently of Markdown. **Move completed checkboxes to the bottom** groups finished tasks below unfinished tasks when you toggle a checkbox.

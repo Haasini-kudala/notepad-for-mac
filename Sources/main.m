@@ -43,18 +43,23 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic, strong) NSButton *closeButton;
 @property (nonatomic, strong) NSColor *selectedBackground;
 @property (nonatomic) BOOL selected;
+- (void)displayTitle:(NSString *)title toolTip:(NSString *)toolTip selected:(BOOL)selected;
 - (void)displayNote:(NPNote *)note selected:(BOOL)selected;
 @end
 
 @implementation NPTab
-- (void)displayNote:(NPNote *)note selected:(BOOL)selected {
-    NSString *title = NoteTitle(note);
+- (void)displayTitle:(NSString *)title toolTip:(NSString *)toolTip selected:(BOOL)selected {
     self.selectButton.title = title;
     self.selectButton.font = [NSFont systemFontOfSize:12 weight:selected ? NSFontWeightSemibold : NSFontWeightRegular];
-    self.selectButton.toolTip = note.filePath ?: title;
+    self.selectButton.toolTip = toolTip;
     self.closeButton.accessibilityLabel = [NSString stringWithFormat:@"Close %@", title];
     self.selected = selected;
     [self setNeedsDisplay:YES];
+}
+
+- (void)displayNote:(NPNote *)note selected:(BOOL)selected {
+    NSString *title = NoteTitle(note);
+    [self displayTitle:title toolTip:note.filePath ?: title selected:selected];
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -97,7 +102,8 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic, strong) NSLayoutConstraint *tabStripHeight;
 @property (nonatomic, strong) NSLayoutConstraint *tabSeparatorHeight;
 @property (nonatomic, strong) NSBox *tabBarBackground;
-@property (nonatomic, strong) NPSettingsWindowController *settingsController;
+@property (nonatomic, strong) NPSettingsViewController *settingsController;
+@property (nonatomic, strong) NPTab *settingsTab;
 @property (nonatomic, strong) SPUStandardUpdaterController *updaterController;
 @property (nonatomic, strong) NSTitlebarAccessoryViewController *updateAccessory;
 @property (nonatomic, strong) NSMenuItem *formatMenuItem;
@@ -306,17 +312,35 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 }
 
 - (void)showSettings:(id)sender {
+    if (!self.window) return;
     if (!self.settingsController) {
         __weak NPApp *app = self;
-        self.settingsController = [[NPSettingsWindowController alloc]
+        self.settingsController = [[NPSettingsViewController alloc]
             initWithDefaults:NSUserDefaults.standardUserDefaults
             settingsChanged:^{ [app applySettings]; }
             wordWrapChanged:^(BOOL wrap) { [app updateWordWrap:wrap]; }];
         [self.settingsController bindAutomaticUpdateChecksToUpdater:self.updaterController.updater];
     }
     [self.settingsController refreshWithWordWrap:self.session.wrapsLines];
-    [self.settingsController showWindow:sender];
-    [self.settingsController.window makeKeyAndOrderFront:sender];
+    if (!self.settingsTab) {
+        self.settingsTab = [self makeTabWithWidth:104];
+        self.settingsTab.identifier = @"NotepadSettingsTab";
+        self.settingsTab.selectButton.identifier = @"NotepadSettingsTabButton";
+        self.settingsTab.closeButton.identifier = @"NotepadCloseSettingsTabButton";
+    }
+    NSView *view = self.settingsController.view;
+    if (!view.superview) {
+        [self.window makeFirstResponder:nil];
+        if (self.visibleNote) [self.editors[self.visibleNote.identifier] removeFromSuperview];
+        self.visibleNote = nil;
+        view.frame = self.editorHost.bounds;
+        view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [self.editorHost addSubview:view];
+        [self rebuildTabs];
+    }
+    [self.window makeKeyAndOrderFront:sender];
+    [self.tabDocument scrollRectToVisible:self.settingsTab.frame];
+    [self.settingsController focusSelectedCategory];
 }
 
 - (void)readSettings {
@@ -407,6 +431,8 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         tab.selectedBackground = editorBackground;
         [tab setNeedsDisplay:YES];
     }
+    self.settingsTab.selectedBackground = editorBackground;
+    [self.settingsTab setNeedsDisplay:YES];
 }
 
 - (NSString *)preferredEditorFontName {
@@ -522,27 +548,27 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 }
 
 - (void)updateTabBarVisibility {
-    BOOL showsTabs = self.alwaysShowsTabs || self.session.notes.count > 1;
+    BOOL showsTabs = self.alwaysShowsTabs || self.settingsTab || self.session.notes.count > 1;
     self.tabStrip.hidden = !showsTabs;
     self.tabSeparator.hidden = !showsTabs;
     self.tabStripHeight.constant = showsTabs ? 40 : 0;
     self.tabSeparatorHeight.constant = showsTabs ? 1 : 0;
 }
 
+- (NPNote *)lastSelectedNote {
+    for (NPNote *note in self.session.notes) {
+        if ([note.identifier isEqualToString:self.session.selectedID]) return note;
+    }
+    return self.session.notes.firstObject;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     [self applyTheme];
     [self makeWindow];
     if (self.session.notes.count == 0) [self.session.notes addObject:[[NPNote alloc] init]];
-    NPNote *selected = self.session.notes.firstObject;
-    for (NPNote *note in self.session.notes) {
-        if ([note.identifier isEqualToString:self.session.selectedID]) {
-            selected = note;
-            break;
-        }
-    }
     [self.window makeKeyAndOrderFront:nil];
     [self.window.contentView layoutSubtreeIfNeeded];
-    [self selectNote:selected];
+    [self selectNote:[self lastSelectedNote]];
     if (self.loadError) [self recoverUnreadableSession];
     if (self.pendingOpenPaths.count) {
         NSArray<NSString *> *paths = [self.pendingOpenPaths copy];
@@ -682,31 +708,43 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     return scroll;
 }
 
+- (NPTab *)makeTabWithWidth:(CGFloat)width {
+    NPTab *tab = [[NPTab alloc] initWithFrame:NSMakeRect(0, 0, width, 32)];
+    NSButton *select = [NSButton buttonWithTitle:@"" target:self action:@selector(tabClicked:)];
+    select.frame = NSMakeRect(10, 1, width - 38, 30);
+    select.bordered = NO;
+    select.alignment = NSTextAlignmentLeft;
+    select.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSButton *close = IconButton(@"xmark", @"Close Tab", self, @selector(tabCloseClicked:));
+    close.frame = NSMakeRect(width - 27, 4, 24, 24);
+    close.contentTintColor = NSColor.secondaryLabelColor;
+    tab.selectButton = select;
+    tab.closeButton = close;
+    tab.selectedBackground = [self editorBackground];
+    [tab addSubview:select];
+    [tab addSubview:close];
+    return tab;
+}
+
 - (void)rebuildTabs {
     // Keep editor views intact so tab switching preserves each tab’s undo stack.
     for (NSView *view in self.tabDocument.subviews) [view removeFromSuperview];
     [self.tabViews removeAllObjects];
     CGFloat position = 0;
     for (NPNote *note in self.session.notes) {
-        NPTab *tab = [[NPTab alloc] initWithFrame:NSMakeRect(position, 0, 166, 32)];
+        NPTab *tab = [self makeTabWithWidth:166];
         tab.identifier = note.identifier;
-        NSButton *select = [NSButton buttonWithTitle:@"" target:self action:@selector(tabClicked:)];
-        select.frame = NSMakeRect(10, 1, 128, 30);
-        select.bordered = NO;
-        select.alignment = NSTextAlignmentLeft;
-        select.cell.lineBreakMode = NSLineBreakByTruncatingTail;
-        NSButton *close = IconButton(@"xmark", @"Close Tab", self, @selector(tabCloseClicked:));
-        close.frame = NSMakeRect(139, 4, 24, 24);
-        close.contentTintColor = NSColor.secondaryLabelColor;
-        tab.selectButton = select;
-        tab.closeButton = close;
-        tab.selectedBackground = [self editorBackground];
-        [tab addSubview:select];
-        [tab addSubview:close];
+        [tab setFrameOrigin:NSMakePoint(position, 0)];
         [tab displayNote:note selected:note == self.visibleNote];
         [self.tabDocument addSubview:tab];
         self.tabViews[note.identifier] = tab;
-        position += 169;
+        position += NSWidth(tab.frame) + 3;
+    }
+    if (self.settingsTab) {
+        [self.settingsTab setFrameOrigin:NSMakePoint(position, 0)];
+        [self.settingsTab displayTitle:@"Settings" toolTip:@"Settings" selected:!self.visibleNote];
+        [self.tabDocument addSubview:self.settingsTab];
+        position += NSWidth(self.settingsTab.frame) + 3;
     }
     [self.tabDocument setFrameSize:NSMakeSize(position, 32)];
     self.tabWidth.constant = position;
@@ -720,6 +758,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     if (changed) {
         [self.window makeFirstResponder:nil];
         if (self.visibleNote) [self.editors[self.visibleNote.identifier] removeFromSuperview];
+        [self.settingsController.view removeFromSuperview];
         self.visibleNote = note;
     }
     self.session.selectedID = note.identifier;
@@ -743,8 +782,20 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     return nil;
 }
 
-- (void)tabClicked:(NSButton *)button { [self selectNote:[self noteForTabButton:button]]; }
-- (void)tabCloseClicked:(NSButton *)button { [self closeNote:[self noteForTabButton:button]]; }
+- (void)tabClicked:(NSButton *)button {
+    if (button.superview == self.settingsTab) [self showSettings:button];
+    else [self selectNote:[self noteForTabButton:button]];
+}
+
+- (void)tabCloseClicked:(NSButton *)button {
+    if (button.superview == self.settingsTab) [self closeSettingsTab];
+    else [self closeNote:[self noteForTabButton:button]];
+}
+
+- (void)closeSettingsTab {
+    self.settingsTab = nil;
+    [self selectNote:self.visibleNote ?: [self lastSelectedNote]];
+}
 
 - (void)newTab:(id)sender {
     NPNote *note = [[NPNote alloc] init];
@@ -766,19 +817,21 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [self.editors[note.identifier] removeFromSuperview];
     [self.editors removeObjectForKey:note.identifier];
     if (self.session.notes.count == 0) [self.session.notes addObject:[[NPNote alloc] init]];
-    NPNote *next = note == self.visibleNote ? self.session.notes[MIN(index, self.session.notes.count - 1)] : self.visibleNote;
-    [self selectNote:next];
+    NPNote *neighbor = self.session.notes[MIN(index, self.session.notes.count - 1)];
+    if (self.visibleNote) {
+        [self selectNote:note == self.visibleNote ? neighbor : self.visibleNote];
+    } else {
+        if ([note.identifier isEqualToString:self.session.selectedID]) self.session.selectedID = neighbor.identifier;
+        [self rebuildTabs];
+        [self.tabDocument scrollRectToVisible:self.settingsTab.frame];
+    }
     self.needsSave = YES;
     [self saveSessionShowingError:NO];
 }
 
 - (void)closeTab:(id)sender {
-    NSWindow *settingsWindow = self.settingsController.window;
-    if (settingsWindow && NSApp.keyWindow == settingsWindow) {
-        [settingsWindow performClose:sender];
-        return;
-    }
-    [self closeNote:self.visibleNote];
+    if (self.visibleNote) [self closeNote:self.visibleNote];
+    else if (self.settingsTab) [self closeSettingsTab];
 }
 
 - (void)reopenTab:(id)sender {
@@ -805,10 +858,13 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 }
 
 - (void)cycleTabs:(NSInteger)offset {
-    NSInteger count = (NSInteger)self.session.notes.count;
-    NSInteger index = (NSInteger)[self.session.notes indexOfObjectIdenticalTo:self.visibleNote];
+    NSInteger noteCount = (NSInteger)self.session.notes.count;
+    NSInteger count = noteCount + (self.settingsTab != nil);
+    NSInteger index = self.visibleNote ? (NSInteger)[self.session.notes indexOfObjectIdenticalTo:self.visibleNote] : noteCount;
     if (count < 2 || index < 0 || index >= count) return;
-    [self selectNote:self.session.notes[(index + offset + count) % count]];
+    NSInteger next = (index + offset + count) % count;
+    if (next == noteCount) [self showSettings:nil];
+    else [self selectNote:self.session.notes[next]];
 }
 
 - (void)nextTab:(id)sender { [self cycleTabs:1]; }
@@ -851,7 +907,10 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action == @selector(restoreSavedTabs:)) return self.session.savedNotes.count > 0;
     if (item.action == @selector(reopenTab:)) return self.session.closedNotes.count > 0;
-    if (item.action == @selector(nextTab:) || item.action == @selector(previousTab:)) return self.session.notes.count > 1;
+    if (item.action == @selector(nextTab:) || item.action == @selector(previousTab:)) {
+        return self.settingsTab != nil || self.session.notes.count > 1;
+    }
+    if (item.action == @selector(saveFile:) || item.action == @selector(saveFileAs:)) return self.visibleNote != nil;
     if (item.action == @selector(formatInline:)) return self.markdownEnabled && [self activeEditor].selectedRange.length > 0;
     if (item.action == @selector(formatBlock:)) return self.markdownEnabled && [self activeEditor] != nil;
     if (item.action == @selector(toggleTask:)) return self.checkboxesEnabled && [[self activeEditor] hasTaskAtSelection];
@@ -937,6 +996,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [self.window makeFirstResponder:nil];
     if ([self saveSessionShowingError:YES]) return NSTerminateNow;
     if (self.visibleNote) [self.window makeFirstResponder:self.editors[self.visibleNote.identifier].documentView];
+    else [self.settingsController focusSelectedCategory];
     return NSTerminateCancel;
 }
 
@@ -1026,11 +1086,12 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self saveSessionShowingError:NO];
         return YES;
     }
-    if (self.session.notes.count == 1 && !self.visibleNote.filePath &&
-        self.visibleNote.text.length == 0 && self.visibleNote.formatting.count == 0) {
+    NPNote *placeholder = self.session.notes.firstObject;
+    if (self.session.notes.count == 1 && !placeholder.filePath &&
+        placeholder.text.length == 0 && placeholder.formatting.count == 0) {
         [self.session.notes removeAllObjects];
-        [self.editors[self.visibleNote.identifier] removeFromSuperview];
-        [self.editors removeObjectForKey:self.visibleNote.identifier];
+        [self.editors[placeholder.identifier] removeFromSuperview];
+        [self.editors removeObjectForKey:placeholder.identifier];
     }
     [self.session.notes addObject:note];
     [self selectNote:note];
@@ -1040,6 +1101,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 
 - (void)saveFile:(id)sender {
     NPNote *note = self.visibleNote;
+    if (!note) return;
     if (!note.filePath) {
         [self saveFileAs:sender];
         return;
