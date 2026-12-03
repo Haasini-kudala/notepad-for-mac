@@ -91,6 +91,8 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic, strong) NSBox *tabSeparator;
 @property (nonatomic, strong) NSLayoutConstraint *tabStripHeight;
 @property (nonatomic, strong) NSLayoutConstraint *tabSeparatorHeight;
+@property (nonatomic, copy) NSArray<NSLayoutConstraint *> *topTabLayout;
+@property (nonatomic, copy) NSArray<NSLayoutConstraint *> *sidebarTabLayout;
 @property (nonatomic, strong) NSBox *tabBarBackground;
 @property (nonatomic, strong) NPSettingsViewController *settingsController;
 @property (nonatomic, strong) NPTab *settingsTab;
@@ -107,6 +109,7 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic) BOOL sortsCompletedTasks;
 @property (nonatomic) BOOL restoresTabs;
 @property (nonatomic) BOOL alwaysShowsTabs;
+@property (nonatomic) BOOL showsTabsInSidebar;
 @property (nonatomic) BOOL dragToReorderTabs;
 @property (nonatomic) BOOL spellCheckingEnabled;
 @property (nonatomic) BOOL clickablePastedURLs;
@@ -341,6 +344,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     self.sortsCompletedTasks = [defaults boolForKey:NPSortCompletedDefaultsKey];
     self.restoresTabs = [defaults boolForKey:NPRestoreTabsDefaultsKey];
     self.alwaysShowsTabs = [defaults boolForKey:NPAlwaysShowTabsDefaultsKey];
+    self.showsTabsInSidebar = [defaults boolForKey:NPShowTabsInSidebarDefaultsKey];
     self.dragToReorderTabs = [defaults boolForKey:NPDragToReorderTabsDefaultsKey];
     self.spellCheckingEnabled = [defaults boolForKey:NPSpellCheckDefaultsKey];
     self.clickablePastedURLs = [defaults boolForKey:NPClickablePastedURLsDefaultsKey];
@@ -383,6 +387,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 
 - (void)applySettings {
     BOOL wasReorderingEnabled = self.dragToReorderTabs;
+    BOOL wasSidebar = self.showsTabsInSidebar;
     [self readSettings];
     [self applyTheme];
     [self applyEditorTypography];
@@ -392,8 +397,8 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self configureSpellChecking:editor];
     }
     [self updateFormattingMenus];
-    [self updateTabBarVisibility];
-    if (self.dragToReorderTabs != wasReorderingEnabled) [self rebuildTabs];
+    if (self.showsTabsInSidebar != wasSidebar || self.dragToReorderTabs != wasReorderingEnabled) [self rebuildTabs];
+    else [self updateTabLayout];
 }
 
 - (NSColor *)editorBackground {
@@ -481,6 +486,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     NSBox *separator = [[NSBox alloc] initWithFrame:NSZeroRect];
     separator.boxType = NSBoxCustom;
     separator.borderWidth = 0;
+    separator.contentViewMargins = NSZeroSize;
     separator.fillColor = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
         NSString *match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
         CGFloat shade = [match isEqualToString:NSAppearanceNameDarkAqua] ? 0.20 : 0.91;
@@ -503,30 +509,56 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     self.saveWarning.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:self.saveWarning];
 
-    [NSLayoutConstraint activateConstraints:@[
-        [strip.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+    self.topTabLayout = @[
         [strip.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-        [strip.topAnchor constraintEqualToAnchor:root.topAnchor],
-        [background.leadingAnchor constraintEqualToAnchor:strip.leadingAnchor],
-        [background.trailingAnchor constraintEqualToAnchor:strip.trailingAnchor],
-        [background.topAnchor constraintEqualToAnchor:strip.topAnchor],
-        [background.bottomAnchor constraintEqualToAnchor:strip.bottomAnchor],
         [separator.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [separator.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [separator.topAnchor constraintEqualToAnchor:strip.bottomAnchor],
         self.tabSeparatorHeight,
         [self.editorHost.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [self.editorHost.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [self.editorHost.topAnchor constraintEqualToAnchor:separator.bottomAnchor],
+    ];
+
+    NSLayoutConstraint *sidebarWidth = [strip.widthAnchor constraintEqualToConstant:176];
+    // Shrink the sidebar in narrow windows without changing the window size.
+    sidebarWidth.priority = NSLayoutPriorityWindowSizeStayPut - 1;
+    self.sidebarTabLayout = @[
+        sidebarWidth,
+        [strip.widthAnchor constraintLessThanOrEqualToAnchor:root.widthAnchor multiplier:0.34],
+        [strip.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+        [separator.leadingAnchor constraintEqualToAnchor:strip.trailingAnchor],
+        [separator.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [separator.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+        [separator.widthAnchor constraintEqualToConstant:1],
+        [self.editorHost.leadingAnchor constraintEqualToAnchor:separator.trailingAnchor],
+        [self.editorHost.topAnchor constraintEqualToAnchor:root.topAnchor],
+    ];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [strip.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [strip.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [background.leadingAnchor constraintEqualToAnchor:strip.leadingAnchor],
+        [background.trailingAnchor constraintEqualToAnchor:strip.trailingAnchor],
+        [background.topAnchor constraintEqualToAnchor:strip.topAnchor],
+        [background.bottomAnchor constraintEqualToAnchor:strip.bottomAnchor],
+        [self.editorHost.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [self.editorHost.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
-        [self.saveWarning.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:18],
+        [self.saveWarning.leadingAnchor constraintEqualToAnchor:self.editorHost.leadingAnchor constant:18],
         [self.saveWarning.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-8],
     ]];
-    [self updateTabBarVisibility];
+    [NSLayoutConstraint activateConstraints:self.topTabLayout];
+    [self updateTabLayout];
 }
 
-- (void)updateTabBarVisibility {
-    BOOL showsTabs = self.alwaysShowsTabs || self.settingsTab || self.session.notes.count > 1;
+- (void)updateTabLayout {
+    BOOL sidebar = self.showsTabsInSidebar;
+    if (self.tabStrip.showsTabsInSidebar != sidebar) {
+        self.tabStripHeight.active = NO;
+        [NSLayoutConstraint deactivateConstraints:sidebar ? self.topTabLayout : self.sidebarTabLayout];
+        self.tabStrip.showsTabsInSidebar = sidebar;
+        [NSLayoutConstraint activateConstraints:sidebar ? self.sidebarTabLayout : self.topTabLayout];
+    }
+    BOOL showsTabs = sidebar || self.alwaysShowsTabs || self.settingsTab || self.session.notes.count > 1;
     self.tabStrip.hidden = !showsTabs;
     self.tabSeparator.hidden = !showsTabs;
     self.tabStripHeight.active = !showsTabs;
@@ -707,6 +739,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 - (void)rebuildTabs {
     // Keep editor views intact so tab switching preserves each tab’s undo stack.
     [self.tabStrip cancelTabDrag];
+    [self updateTabLayout];
     NSView *document = self.tabStrip.tabDocument;
     for (NSView *view in document.subviews) [view removeFromSuperview];
     [self.tabViews removeAllObjects];
@@ -715,7 +748,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         tab.identifier = note.identifier;
         [tab displayNote:note selected:note == self.visibleNote];
         [document addSubview:tab];
-        if (self.dragToReorderTabs && self.session.notes.count > 1) {
+        if (!self.showsTabsInSidebar && self.dragToReorderTabs && self.session.notes.count > 1) {
             [self.tabStrip enableDraggingForTabButton:tab.selectButton];
         }
         self.tabViews[note.identifier] = tab;
@@ -724,7 +757,6 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self.settingsTab displayTitle:@"Settings" toolTip:@"Settings" selected:!self.visibleNote];
         [document addSubview:self.settingsTab];
     }
-    [self updateTabBarVisibility];
     [self.window.contentView layoutSubtreeIfNeeded];
     NPTab *selected = self.visibleNote ? self.tabViews[self.visibleNote.identifier] : self.settingsTab;
     [self.tabStrip updateLayoutWithSettingsTab:self.settingsTab selectedTab:selected];
@@ -761,7 +793,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 
 - (void)moveNoteTab:(NPTab *)tab toInsertionIndex:(NSUInteger)index {
     NPNote *note = [self noteForTabButton:tab.selectButton];
-    if (!note || !self.dragToReorderTabs || ![self.session moveNote:note toInsertionIndex:index]) return;
+    if (!note || self.showsTabsInSidebar || !self.dragToReorderTabs || ![self.session moveNote:note toInsertionIndex:index]) return;
     [self rebuildTabs];
     self.needsSave = YES;
     [self saveSessionShowingError:NO];

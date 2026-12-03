@@ -6,7 +6,7 @@
 @implementation NPTabScroller
 - (void)scrollWheel:(NSEvent *)event {
     NSClipView *clip = self.contentView;
-    if (event.scrollingDeltaX == 0 && event.scrollingDeltaY != 0 &&
+    if (self.hasHorizontalScroller && event.scrollingDeltaX == 0 && event.scrollingDeltaY != 0 &&
         NSWidth(self.documentView.frame) > NSWidth(clip.bounds)) {
         NSRect bounds = clip.bounds;
         bounds.origin.x -= event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 12);
@@ -60,10 +60,22 @@
 }
 
 - (NSSize)intrinsicContentSize {
+    if (self.showsTabsInSidebar) return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
     return NSMakeSize(NSViewNoIntrinsicMetric, 40 + _scrollbarHeight);
 }
 
+- (void)setShowsTabsInSidebar:(BOOL)showsTabsInSidebar {
+    if (_showsTabsInSidebar == showsTabsInSidebar) return;
+    [self cancelTabDrag];
+    _showsTabsInSidebar = showsTabsInSidebar;
+    _scroller.hasHorizontalScroller = !showsTabsInSidebar;
+    _scroller.hasVerticalScroller = showsTabsInSidebar;
+    [self invalidateIntrinsicContentSize];
+    [self fitTabs];
+}
+
 - (void)enableDraggingForTabButton:(NSButton *)button {
+    if (self.showsTabsInSidebar) return;
     NSPanGestureRecognizer *pan = [[NSPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleTabDrag:)];
     pan.delaysPrimaryMouseButtonEvents = YES;
     [button addGestureRecognizer:pan];
@@ -85,6 +97,7 @@
 }
 
 - (NSUInteger)insertionIndexAtPoint:(NSPoint)point {
+    if (self.showsTabsInSidebar) return NSNotFound;
     NSRect row = [self visibleTabRow];
     NSRect dropArea = NSMakeRect(NSMinX(self.bounds), NSMinY(row), NSWidth(self.bounds), NSHeight(row));
     if (!NSPointInRect(point, dropArea) || NSPointInRect(point, _newTabButton.frame)) return NSNotFound;
@@ -129,6 +142,7 @@
 }
 
 - (void)handleTabDrag:(NSPanGestureRecognizer *)pan {
+    if (self.showsTabsInSidebar) return;
     NSView *tab = pan.view.superview;
     switch (pan.state) {
         case NSGestureRecognizerStateBegan: {
@@ -182,6 +196,43 @@
 }
 
 - (void)fitTabs {
+    if (self.showsTabsInSidebar) [self fitSidebarTabs];
+    else [self fitTopTabs];
+    if (_selectedTab.superview == self.tabDocument) [self.tabDocument scrollRectToVisible:_selectedTab.frame];
+}
+
+- (void)fitSidebarTabs {
+    const CGFloat inset = 8, toolbarHeight = 38, buttonWidth = 32, buttonHeight = 30;
+    const CGFloat rowHeight = 32, gap = 3;
+    NSSize size = self.bounds.size;
+    _newTabButton.frame = NSMakeRect(MAX(0, size.width - inset - buttonWidth),
+                                     MAX(0, size.height - buttonHeight - 4), buttonWidth, buttonHeight);
+    _scroller.frame = NSMakeRect(inset, inset, MAX(0, size.width - 2 * inset),
+                                 MAX(0, size.height - toolbarHeight - inset));
+
+    NSArray<NSView *> *tabs = self.tabDocument.subviews;
+    CGFloat rowsHeight = tabs.count ? tabs.count * (rowHeight + gap) - gap : 0;
+    CGFloat documentHeight = MAX(rowsHeight, NSHeight(_scroller.contentView.bounds));
+    [self.tabDocument setFrameSize:NSMakeSize(NSWidth(_scroller.contentView.bounds), documentHeight)];
+    [_scroller tile];
+    CGFloat documentWidth = NSWidth(_scroller.contentView.bounds);
+    [self.tabDocument setFrameSize:NSMakeSize(documentWidth, documentHeight)];
+
+    // Legacy scroll bars shrink the clip view. Reserve room for overlay scroll bars only.
+    CGFloat rowWidth = documentWidth;
+    if (_scroller.scrollerStyle == NSScrollerStyleOverlay && rowsHeight > NSHeight(_scroller.contentView.bounds)) {
+        CGFloat scrollerWidth = [NSScroller scrollerWidthForControlSize:_scroller.verticalScroller.controlSize
+                                                         scrollerStyle:NSScrollerStyleOverlay];
+        rowWidth = MAX(0, rowWidth - scrollerWidth);
+    }
+    CGFloat y = documentHeight - rowHeight;
+    for (NSView *tab in tabs) {
+        tab.frame = NSMakeRect(0, y, rowWidth, rowHeight);
+        y -= rowHeight + gap;
+    }
+}
+
+- (void)fitTopTabs {
     const CGFloat leading = 9, trailing = 8, buttonGap = 5, buttonWidth = 32;
     const CGFloat gap = 3, minimumWidth = 80;
     CGFloat available = MAX(0, NSWidth(self.bounds) - leading - buttonGap - buttonWidth - trailing);
@@ -216,6 +267,5 @@
     _scroller.frame = NSMakeRect(leading, centerY - scrollerHeight / 2, viewport, scrollerHeight);
     self.tabDocument.frame = NSMakeRect(0, 0, documentWidth, 32);
     _newTabButton.frame = NSMakeRect(leading + viewport + buttonGap, centerY + scrollbarHeight / 2 - 15, buttonWidth, 30);
-    if (_selectedTab) [self.tabDocument scrollRectToVisible:_selectedTab.frame];
 }
 @end

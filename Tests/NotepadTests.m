@@ -33,6 +33,10 @@ static void Expect(BOOL condition, NSString *message) {
 @property (nonatomic, readonly) NSPopUpButton *fontPopup;
 @end
 
+@interface NPSettingsViewController (TabSidebarTests)
+@property (nonatomic, readonly) NSPopUpButton *categoryPicker;
+@end
+
 @interface NPTabStrip (TabReorderingTests)
 - (NSUInteger)insertionIndexAtPoint:(NSPoint)point;
 @end
@@ -651,6 +655,7 @@ static void TestSettingsDefaults(void) {
     Expect(![defaults boolForKey:NPMarkdownDefaultsKey] && ![defaults boolForKey:NPCheckboxesDefaultsKey] &&
            ![defaults boolForKey:NPSortCompletedDefaultsKey] && ![defaults boolForKey:NPRestoreTabsDefaultsKey] &&
            ![defaults boolForKey:NPAlwaysShowTabsDefaultsKey] && ![defaults boolForKey:NPSpellCheckDefaultsKey] &&
+           [[defaults objectForKey:NPShowTabsInSidebarDefaultsKey] isEqual:@NO] &&
            [[defaults objectForKey:NPDragToReorderTabsDefaultsKey] isEqual:@NO] &&
            [[defaults objectForKey:NPClickablePastedURLsDefaultsKey] isEqual:@NO],
            @"Feature settings default to off.");
@@ -791,6 +796,117 @@ static BOOL TabIsVisible(NSView *tab, NSScrollView *scroller) {
     NSRect visible = scroller.documentVisibleRect;
     return NSMinX(tab.frame) >= NSMinX(visible) - 0.5 &&
            NSMaxX(tab.frame) <= NSMaxX(visible) + 0.5;
+}
+
+static NSButton *SettingsSwitchInView(NSView *view, NSString *key) {
+    if ([view isKindOfClass:NSButton.class] && [view.identifier isEqualToString:key]) {
+        return (NSButton *)view;
+    }
+    for (NSView *subview in view.subviews) {
+        NSButton *button = SettingsSwitchInView(subview, key);
+        if (button) return button;
+    }
+    return nil;
+}
+
+static void TestTabSidebarSettings(void) {
+    NSString *suite = [@"org.example.notepad.sidebar-tests." stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NPRegisterSettingsDefaults(defaults);
+    [defaults setBool:YES forKey:NPAlwaysShowTabsDefaultsKey];
+    [defaults setBool:YES forKey:NPDragToReorderTabsDefaultsKey];
+    __block NSUInteger changes = 0;
+    NPSettingsViewController *settings = [[NPSettingsViewController alloc] initWithDefaults:defaults
+        settingsChanged:^{ changes++; } wordWrapChanged:^(BOOL wrap) {}];
+    [settings refreshWithWordWrap:NO];
+    NSPopUpButton *category = settings.categoryPicker;
+    [category selectItemWithTitle:@"Tabs & Drafts"];
+    [category sendAction:category.action to:category.target];
+    NSButton *sidebarSwitch = SettingsSwitchInView(settings.view, NPShowTabsInSidebarDefaultsKey);
+    NSButton *alwaysShow = SettingsSwitchInView(settings.view, NPAlwaysShowTabsDefaultsKey);
+    NSButton *reorder = SettingsSwitchInView(settings.view, NPDragToReorderTabsDefaultsKey);
+    Expect(sidebarSwitch && sidebarSwitch.state == NSControlStateValueOff,
+           @"Tabs & Drafts offers the sidebar switch and starts with it off.");
+    Expect(alwaysShow.enabled && reorder.enabled, @"Top tab bar controls are available by default.");
+
+    sidebarSwitch.state = NSControlStateValueOn;
+    [sidebarSwitch sendAction:sidebarSwitch.action to:sidebarSwitch.target];
+    NSUserDefaults *reopened = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    Expect([reopened boolForKey:NPShowTabsInSidebarDefaultsKey] && changes == 1,
+           @"Selecting the sidebar saves the preference and applies the settings change.");
+    Expect(!alwaysShow.enabled && !reorder.enabled && [reopened boolForKey:NPAlwaysShowTabsDefaultsKey] &&
+           [reopened boolForKey:NPDragToReorderTabsDefaultsKey],
+           @"Sidebar mode disables top bar controls while keeping their preferences.");
+    sidebarSwitch.state = NSControlStateValueOff;
+    [sidebarSwitch sendAction:sidebarSwitch.action to:sidebarSwitch.target];
+    Expect(![reopened boolForKey:NPShowTabsInSidebarDefaultsKey] && changes == 2,
+           @"Switching back to the top bar saves the restored setting.");
+    Expect(alwaysShow.enabled && reorder.enabled && alwaysShow.state == NSControlStateValueOn &&
+           reorder.state == NSControlStateValueOn, @"Returning to the top bar restores the saved controls.");
+    [defaults removePersistentDomainForName:suite];
+    puts("PASS tab sidebar settings");
+}
+
+static void TestTabSidebarLayout(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 680, 240)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSButton *add = [NSButton buttonWithTitle:@"+" target:nil action:NULL];
+    NPTabStrip *strip = [[NPTabStrip alloc] initWithNewTabButton:add];
+    strip.frame = NSMakeRect(0, 0, 680, 40);
+    [window.contentView addSubview:strip];
+    NSView *document = strip.tabDocument;
+    NSScrollView *scroller = document.enclosingScrollView;
+    for (NSUInteger i = 0; i < 14; i++) [document addSubview:[NSView new]];
+    NSView *settings = [NSView new];
+    [document addSubview:settings];
+    NSArray<NSView *> *tabs = document.subviews;
+    NSView *first = tabs.firstObject;
+    [strip updateLayoutWithSettingsTab:settings selectedTab:first];
+    Expect(!strip.showsTabsInSidebar && scroller.hasHorizontalScroller && !scroller.hasVerticalScroller,
+           @"The default tab bar scrolls horizontally.");
+
+    strip.showsTabsInSidebar = YES;
+    strip.frame = NSMakeRect(0, 0, 176, 240);
+    [window.contentView layoutSubtreeIfNeeded];
+    NSRect firstInWindow = [first convertRect:first.bounds toView:nil];
+    NSRect nextInWindow = [tabs[1] convertRect:tabs[1].bounds toView:nil];
+    Expect(NSMinY(firstInWindow) >= NSMaxY(nextInWindow) &&
+           fabs(NSMinX(firstInWindow) - NSMinX(nextInWindow)) < 0.5,
+           @"The sidebar displays the same note tabs in order from top to bottom.");
+    Expect(scroller.hasVerticalScroller && !scroller.hasHorizontalScroller &&
+           NSHeight(document.frame) > NSHeight(scroller.documentVisibleRect),
+           @"Long sidebar lists overflow vertically instead of widening the sidebar.");
+    NSRect addFrame = add.frame;
+    Expect(!NSIsEmptyRect(addFrame) && NSContainsRect(strip.bounds, addFrame) &&
+           !NSIntersectsRect(addFrame, scroller.frame), @"The New Tab button stays outside the sidebar's scrolling list.");
+
+    NSRect startViewport = scroller.documentVisibleRect;
+    Expect(NSContainsRect(NSInsetRect(startViewport, -0.5, -0.5), first.frame),
+           @"The sidebar shows the selected note after switching layouts.");
+    NSPoint firstCenter = NSMakePoint(NSMidX(first.frame), NSMidY(first.frame));
+    Expect([strip insertionIndexAtPoint:[strip convertPoint:firstCenter fromView:document]] == NSNotFound,
+           @"The sidebar does not accept drops from the horizontal tab reordering gesture.");
+    [strip updateLayoutWithSettingsTab:settings selectedTab:settings];
+    NSRect endViewport = scroller.documentVisibleRect;
+    Expect(fabs(NSMinY(startViewport) - NSMinY(endViewport)) > 1 &&
+           NSContainsRect(NSInsetRect(endViewport, -0.5, -0.5), settings.frame),
+           @"Selecting the last sidebar tab scrolls it completely into view.");
+    Expect(NSEqualRects(addFrame, add.frame) && [document.subviews isEqualToArray:tabs],
+           @"Scrolling leaves New Tab pinned and keeps the original tab views in order.");
+
+    strip.frame = NSMakeRect(0, 0, 680, 40);
+    strip.showsTabsInSidebar = NO;
+    [strip updateLayoutWithSettingsTab:settings selectedTab:first];
+    NSPoint leading = NSMakePoint(NSMinX(first.frame) + 1, NSMidY(first.frame));
+    Expect([document.subviews isEqualToArray:tabs] && scroller.hasHorizontalScroller &&
+           !scroller.hasVerticalScroller && NSMaxX(first.frame) <= NSMinX(tabs[1].frame) &&
+           TabIsVisible(first, scroller) &&
+           [strip insertionIndexAtPoint:[strip convertPoint:leading fromView:document]] == 0,
+           @"Returning to the top bar restores horizontal layout and drop positions with the same tabs.");
+    [window close];
+    puts("PASS tab sidebar layout");
 }
 
 static void TestTabOrderRoundTrip(void) {
@@ -942,7 +1058,9 @@ int main(void) {
         [window makeFirstResponder:editor];
 
         TestSettingsDefaults();
+        TestTabSidebarSettings();
         TestTabStripLayout();
+        TestTabSidebarLayout();
         TestTabOrderRoundTrip();
         TestOptionalEditorFeatures(editor);
         TestPastedURLs(editor);
