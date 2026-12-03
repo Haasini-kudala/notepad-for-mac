@@ -28,6 +28,7 @@ typedef NS_OPTIONS(NSUInteger, NPInlineStyle) {
 extern NSAttributedStringKey const NPBlockStyleAttribute;
 extern NSAttributedStringKey const NPInlineStyleAttribute;
 extern NSAttributedStringKey const NPLinkDestinationAttribute;
+extern NSAttributedStringKey const NPPastedLinkDestinationAttribute;
 extern NSAttributedStringKey const NPCodeInfoAttribute;
 extern NSAttributedStringKey const NPListLevelAttribute;
 extern const NSUInteger NPMaxListLevel;
@@ -35,6 +36,7 @@ extern const NSUInteger NPMaxListLevel;
 NSUInteger NPListLevelAt(NSAttributedString *text, NSUInteger location);
 
 NSDictionary<NSString *, id> *NPFormattingSnapshot(NSAttributedString *text, NPBlockStyle trailingBlock);
+BOOL NPHasMarkdownFormatting(NSDictionary * _Nullable snapshot);
 NSMutableAttributedString *NPTextWithFormatting(NSString *text, NSDictionary * _Nullable snapshot,
                                                 NPBlockStyle * _Nullable trailingBlock);
 

@@ -27,6 +27,24 @@ static NSRect TaskBoxRect(NSRect line, NSPoint origin, CGFloat size) {
     return NSMakeRect(origin.x + 4, origin.y + NSMidY(line) - size / 2, size, size);
 }
 
+static NSURL *WebURL(NSString *text) {
+    if (!text.length ||
+        [text rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound ||
+        [text rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return nil;
+    NSURLComponents *components = [NSURLComponents componentsWithString:text];
+    NSString *scheme = components.scheme.lowercaseString;
+    if (([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) && components.host.length) {
+        return components.URL;
+    }
+    return nil;
+}
+
+static void SetLinkPresentation(NSMutableDictionary *attributes, NSURL *url) {
+    attributes[NSLinkAttributeName] = url;
+    attributes[NSForegroundColorAttributeName] = NSColor.linkColor;
+    attributes[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+}
+
 static void SetBlock(NSMutableAttributedString *text, NPBlockStyle style) {
     NSRange range = NSMakeRange(0, text.length);
     if (style != NPBlockCode) [text removeAttribute:NPCodeInfoAttribute range:range];
@@ -44,6 +62,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 @interface NPLiveEditor ()
 @property (nonatomic, readwrite) BOOL markdownEnabled;
 @property (nonatomic, readwrite) BOOL checkboxesEnabled;
+@property (nonatomic) BOOL clickablePastedURLs;
 @property (nonatomic) BOOL sortCompletedTasks;
 @property (nonatomic) NPBlockStyle trailingBlock;
 @property (nonatomic) NSUInteger trailingListLevel;
@@ -104,6 +123,12 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 - (NPBlockStyle)enabledBlockStyle:(NPBlockStyle)style {
     if (IsTask(style)) return self.checkboxesEnabled ? style : NPBlockBody;
     return self.markdownEnabled ? style : NPBlockBody;
+}
+
+- (void)configureClickablePastedURLs:(BOOL)enabled {
+    if (self.clickablePastedURLs == enabled) return;
+    self.clickablePastedURLs = enabled;
+    [self restyleDocument];
 }
 
 - (void)restyleAfterUndo:(NSNotification *)notification {
@@ -193,9 +218,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
         NSURL *url = [NSURL URLWithString:link];
         NSString *scheme = url.scheme.lowercaseString;
         BOOL web = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"];
-        if ((web && url.host.length) || [scheme isEqualToString:@"mailto"]) attributes[NSLinkAttributeName] = url;
-        attributes[NSForegroundColorAttributeName] = NSColor.linkColor;
-        attributes[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+        SetLinkPresentation(attributes, (web && url.host.length) || [scheme isEqualToString:@"mailto"] ? url : nil);
     }
     return attributes;
 }
@@ -210,6 +233,12 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
                                                        inlineStyle:[attrs[NPInlineStyleAttribute] unsignedIntegerValue]
                                                               link:attrs[NPLinkDestinationAttribute]
                                                           codeInfo:attrs[NPCodeInfoAttribute]] mutableCopy];
+        NSString *pastedLink = attrs[NPPastedLinkDestinationAttribute];
+        if (pastedLink.length) {
+            presentation[NPPastedLinkDestinationAttribute] = pastedLink;
+            NSURL *url = self.clickablePastedURLs ? WebURL(pastedLink) : nil;
+            if (url) SetLinkPresentation(presentation, url);
+        }
         if (IsList(block)) {
             NSUInteger level = NPListLevelAt(semantic, range.location);
             if (level) presentation[NPListLevelAttribute] = @(level);
@@ -750,9 +779,30 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 }
 
 - (void)paste:(id)sender {
-    NSString *plain = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+    [self pasteFromPasteboard:NSPasteboard.generalPasteboard];
+}
+
+- (void)pasteFromPasteboard:(NSPasteboard *)pasteboard {
+    NSString *plain = [pasteboard stringForType:NSPasteboardTypeString];
+    if (!plain) {
+        NSString *address = [pasteboard stringForType:NSPasteboardTypeURL];
+        if (WebURL(address)) plain = address;
+    }
     if (!plain.length) return;
-    [self pasteLiteralText:plain];
+    NSRange selection = self.selectedRange;
+    if (selection.location == NSNotFound) return;
+    if (!self.clickablePastedURLs || self.hasMarkedText || !WebURL(plain)) {
+        [self pasteLiteralText:plain];
+        return;
+    }
+
+    [self refreshTypingAttributes];
+    NSMutableDictionary *attributes = [self.typingAttributes mutableCopy];
+    [attributes removeObjectForKey:NPLinkDestinationAttribute];
+    attributes[NPPastedLinkDestinationAttribute] = plain;
+    NSAttributedString *replacement = [[NSAttributedString alloc] initWithString:plain attributes:attributes];
+    [self replaceRange:selection withAttributedText:replacement trailingBlock:self.trailingBlock listLevel:self.trailingListLevel
+              selection:NSMakeRange(selection.location + replacement.length, 0) actionName:@"Paste"];
 }
 
 - (void)pasteLiteralText:(NSString *)plain {

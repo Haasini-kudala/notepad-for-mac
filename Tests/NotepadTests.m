@@ -25,6 +25,10 @@ static void Expect(BOOL condition, NSString *message) {
 - (BOOL)toggleTaskAtPoint:(NSPoint)point origin:(NSPoint)origin;
 @end
 
+@interface NPLiveEditor (PasteTests)
+- (void)pasteFromPasteboard:(NSPasteboard *)pasteboard;
+@end
+
 @interface NPSettingsViewController (FontPickerTests)
 @property (nonatomic, readonly) NSPopUpButton *fontPopup;
 @end
@@ -169,6 +173,99 @@ static void TestOptionalEditorFeatures(NPLiveEditor *editor) {
     Expect(font.pointSize == 14 && BlockAt(editor.textStorage, 0) == NPBlockHeading1,
            @"Disabling Markdown hides heading presentation without changing the saved style.");
     puts("PASS optional editor features");
+}
+
+static void PasteText(NPLiveEditor *editor, NSPasteboard *pasteboard, NSString *text) {
+    [pasteboard clearContents];
+    Expect([pasteboard setString:text forType:NSPasteboardTypeString], @"The private pasteboard contains the test text.");
+    Perform(editor, ^{ [editor pasteFromPasteboard:pasteboard]; });
+}
+
+static NSURL *LinkAt(NPLiveEditor *editor, NSUInteger position) {
+    return [editor.textStorage attribute:NSLinkAttributeName atIndex:position effectiveRange:NULL];
+}
+
+static void TestPastedURLs(NPLiveEditor *editor) {
+    NSPasteboard *pasteboard = [NSPasteboard pasteboardWithUniqueName];
+    NSString *address = @"https://example.com/a%20b?value=one%2Ftwo#part";
+    [editor configureMarkdownEnabled:NO checkboxesEnabled:NO sortCompletedTasks:NO];
+    Load(editor, @"", NPBlockBody, 0);
+    PasteText(editor, pasteboard, address);
+    Expect([editor.string isEqualToString:address] && !LinkAt(editor, 0) && editor.formattingSnapshot.count == 0,
+           @"A pasted URL starts as literal text with the default setting.");
+
+    [editor configureClickablePastedURLs:YES];
+    for (NSString *plain in @[@"A plain note.", @"See https://example.com", @"ftp://example.com/file", @"https:///path"]) {
+        Load(editor, @"", NPBlockBody, 0);
+        PasteText(editor, pasteboard, plain);
+        Expect([editor.string isEqualToString:plain] && editor.formattingSnapshot.count == 0 && !LinkAt(editor, 0),
+               @"Ordinary text and unsupported addresses still paste literally.");
+    }
+
+    NSString *before = @"Open ADDRESS today";
+    Load(editor, before, NPBlockBody, 0);
+    NSRange selection = [before rangeOfString:@"ADDRESS"];
+    editor.selectedRange = selection;
+    NSString *after = [before stringByReplacingCharactersInRange:selection withString:address];
+    PasteText(editor, pasteboard, address);
+    Expect([editor.string isEqualToString:after] &&
+           [LinkAt(editor, selection.location).absoluteString isEqualToString:address],
+           @"Replacing selected text pastes the exact URL as a link even with Markdown off.");
+    Expect(!LinkAt(editor, selection.location - 1) && !LinkAt(editor, selection.location + address.length),
+           @"Only the pasted URL is linked.");
+    [editor.tabUndoManager undo];
+    Expect([editor.string isEqualToString:before] && !LinkAt(editor, selection.location) && !editor.tabUndoManager.canUndo,
+           @"A single undo restores the replaced text and removes the link.");
+    [editor.tabUndoManager redo];
+    Expect([editor.string isEqualToString:after] && [LinkAt(editor, selection.location).absoluteString isEqualToString:address],
+           @"Redo restores both the pasted text and its link.");
+
+    NSDictionary *snapshot = editor.formattingSnapshot;
+    NSMutableDictionary *mixedFormatting = [snapshot mutableCopy];
+    mixedFormatting[@"inlines"] = @[@[@0, @1, @(NPInlineBold)]];
+    Expect(!NPHasMarkdownFormatting(snapshot) && NPHasMarkdownFormatting(mixedFormatting),
+           @"Pasted links alone do not mark the note as Markdown.");
+    NSRange caret = editor.selectedRange;
+    [editor configureClickablePastedURLs:NO];
+    Expect([editor.string isEqualToString:after] && !LinkAt(editor, selection.location) &&
+           NSEqualRanges(editor.selectedRange, caret) && [editor.formattingSnapshot isEqual:snapshot],
+           @"Disabling pasted links hides their presentation and retains the saved link and selection.");
+    [editor configureClickablePastedURLs:YES];
+    Expect([LinkAt(editor, selection.location).absoluteString isEqualToString:address],
+           @"Re-enabling pasted links restores their presentation.");
+
+    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSURL *file = [[NSURL fileURLWithPath:directory isDirectory:YES] URLByAppendingPathComponent:@"session.json"];
+    NPSession *session = [[NPSession alloc] init];
+    NPNote *note = [[NPNote alloc] init];
+    note.text = editor.string;
+    note.formatting = snapshot;
+    [session.notes addObject:note];
+    NSError *error = nil;
+    Expect([session writeToURL:file error:&error], [NSString stringWithFormat:@"A draft with a pasted link can be saved (%@).", error]);
+    NPNote *saved = [NPSession loadFromURL:file error:&error].notes.firstObject;
+    [NSFileManager.defaultManager removeItemAtPath:directory error:NULL];
+    Expect(saved != nil && [saved.formatting isEqual:snapshot], @"The draft session preserves pasted link metadata.");
+    NPBlockStyle trailing;
+    NSAttributedString *restored = NPTextWithFormatting(saved.text, saved.formatting, &trailing);
+    [editor loadDocument:restored trailingBlock:trailing listLevel:0];
+    Expect([editor.string isEqualToString:after] && [LinkAt(editor, selection.location).absoluteString isEqualToString:address],
+           @"A saved draft restores its exact pasted link without Markdown.");
+
+    [editor configureMarkdownEnabled:YES checkboxesEnabled:NO sortCompletedTasks:NO];
+    Load(editor, @"", NPBlockBody, 0);
+    NSString *http = @"http://example.com:8080/a";
+    [pasteboard clearContents];
+    Expect([pasteboard setString:http forType:NSPasteboardTypeURL], @"The private pasteboard can contain a URL without plain text.");
+    Perform(editor, ^{ [editor pasteFromPasteboard:pasteboard]; });
+    Expect([editor.string isEqualToString:http] && [LinkAt(editor, 0).absoluteString isEqualToString:http],
+           @"Pasting an HTTP address from the URL-only pasteboard type works with Markdown enabled.");
+    Type(editor, @" next");
+    Expect(!LinkAt(editor, http.length), @"Text typed after the pasted URL stays outside the link.");
+    [editor configureClickablePastedURLs:NO];
+    [editor configureMarkdownEnabled:NO checkboxesEnabled:NO sortCompletedTasks:NO];
+    [pasteboard releaseGlobally];
+    puts("PASS pasted URLs");
 }
 
 static void TestHeadingEditing(NPLiveEditor *editor) {
@@ -549,7 +646,8 @@ static void TestSettingsDefaults(void) {
     NPRegisterSettingsDefaults(defaults);
     Expect(![defaults boolForKey:NPMarkdownDefaultsKey] && ![defaults boolForKey:NPCheckboxesDefaultsKey] &&
            ![defaults boolForKey:NPSortCompletedDefaultsKey] && ![defaults boolForKey:NPRestoreTabsDefaultsKey] &&
-           ![defaults boolForKey:NPAlwaysShowTabsDefaultsKey] && ![defaults boolForKey:NPSpellCheckDefaultsKey],
+           ![defaults boolForKey:NPAlwaysShowTabsDefaultsKey] && ![defaults boolForKey:NPSpellCheckDefaultsKey] &&
+           [[defaults objectForKey:NPClickablePastedURLsDefaultsKey] isEqual:@NO],
            @"Feature settings default to off.");
     Expect([defaults integerForKey:NPThemeDefaultsKey] == NPThemeSystem &&
            [defaults integerForKey:NPFontDefaultsKey] == NPFontSystem, @"Appearance defaults to the system.");
@@ -781,6 +879,7 @@ int main(void) {
         TestSettingsDefaults();
         TestTabStripLayout();
         TestOptionalEditorFeatures(editor);
+        TestPastedURLs(editor);
         TestEditorFontChoice(editor);
         [editor configureMarkdownEnabled:YES checkboxesEnabled:YES sortCompletedTasks:YES];
         TestHeadingEditing(editor);

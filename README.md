@@ -80,7 +80,9 @@ Return continues an enabled list at its current level. On an empty nested item, 
 
 When writing between prewritten emphasis markers, press Right Arrow or Escape to finish that typing style. Live typing accepts `__italic__` as a convenience. Opening a Markdown file follows the usual convention that double underscores mean bold.
 
-**Edit → Paste as Markdown** formats supported Markdown from your clipboard. Ordinary paste inserts the clipboard text literally. Markdown files opened with formatting off start as source text. Saving as `.md` preserves supported formatting as Markdown. Saving as `.txt` writes the visible text.
+**Edit → Paste as Markdown** formats supported Markdown from your clipboard. Ordinary paste keeps the clipboard text. To make pasted HTTP and HTTPS addresses clickable, turn on **Make pasted URLs clickable** in **Notepad → Settings… → Editing**. The option is off by default and works independently of Markdown. Links are kept with saved drafts, and saving as `.txt` writes the visible text.
+
+Markdown files opened with formatting off start as source text. Saving as `.md` preserves supported formatting as Markdown.
 
 ## Shortcuts and appearance
 
