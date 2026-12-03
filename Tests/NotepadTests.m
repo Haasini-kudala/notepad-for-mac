@@ -3,6 +3,7 @@
 #import "LiveMarkdown.h"
 #import "NotepadSettings.h"
 #import "SessionStore.h"
+#import "TabStrip.h"
 #import "TaskListEditing.h"
 
 #include <stdio.h>
@@ -536,6 +537,76 @@ static void TestSessionRoundTrip(void) {
     puts("PASS session restore");
 }
 
+static BOOL TabIsVisible(NSView *tab, NSScrollView *scroller) {
+    NSRect visible = scroller.documentVisibleRect;
+    return NSMinX(tab.frame) >= NSMinX(visible) - 0.5 &&
+           NSMaxX(tab.frame) <= NSMaxX(visible) + 0.5;
+}
+
+static void TestTabStripLayout(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 680, 240)
+                                                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                    backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSButton *add = [NSButton buttonWithTitle:@"+" target:nil action:NULL];
+    NPTabStrip *strip = [[NPTabStrip alloc] initWithNewTabButton:add];
+    strip.translatesAutoresizingMaskIntoConstraints = NO;
+    [window.contentView addSubview:strip];
+    [NSLayoutConstraint activateConstraints:@[
+        [strip.topAnchor constraintEqualToAnchor:window.contentView.topAnchor],
+        [strip.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor],
+        [strip.trailingAnchor constraintEqualToAnchor:window.contentView.trailingAnchor],
+    ]];
+    [window.contentView layoutSubtreeIfNeeded];
+    NSView *document = strip.tabDocument;
+    NSScrollView *scroller = document.enclosingScrollView;
+    NSView *first = [NSView new];
+    [document addSubview:first];
+    [strip updateLayoutWithSettingsTab:nil selectedTab:first];
+    [window.contentView layoutSubtreeIfNeeded];
+    CGFloat preferred = NSWidth(first.frame);
+
+    for (NSUInteger i = 1; i < 5; i++) [document addSubview:[NSView new]];
+    [strip updateLayoutWithSettingsTab:nil selectedTab:document.subviews.lastObject];
+    [window.contentView layoutSubtreeIfNeeded];
+    CGFloat compact = NSWidth(first.frame);
+    Expect(compact > 0 && compact < preferred, @"Crowded tabs shrink before scrolling.");
+    Expect(NSWidth(document.frame) <= NSWidth(scroller.documentVisibleRect) + 1,
+           @"Five notes fit side by side in a 680-point window.");
+    Expect(NSWidth(window.contentView.bounds) == 680, @"Opening notes preserves the window width.");
+    [window setContentSize:NSMakeSize(920, 240)];
+    [window.contentView layoutSubtreeIfNeeded];
+    Expect(NSWidth(first.frame) > compact, @"Widening the window gives tabs more space.");
+
+    scroller.scrollerStyle = NSScrollerStyleLegacy;
+    for (NSUInteger i = 5; i < 12; i++) [document addSubview:[NSView new]];
+    NSView *settings = [NSView new];
+    [document addSubview:settings];
+    [strip updateLayoutWithSettingsTab:settings selectedTab:settings];
+    [window setContentSize:NSMakeSize(330, 240)];
+    [window.contentView layoutSubtreeIfNeeded];
+    Expect(NSWidth(window.contentView.bounds) == 330 && NSWidth(document.frame) > NSWidth(scroller.documentVisibleRect),
+           @"Overflow scrolls inside the window at its minimum width.");
+    Expect(TabIsVisible(settings, scroller), @"The active Settings tab stays visible when resizing into overflow.");
+    Expect(NSHeight(scroller.documentVisibleRect) >= NSHeight(settings.frame) &&
+           NSContainsRect(strip.bounds, scroller.frame),
+           @"A visible scrollbar has its own space below the tab controls.");
+    Expect(NSWidth(add.frame) > 0 && NSMinX(add.frame) >= NSMaxX(scroller.frame) &&
+           NSMaxX(add.frame) <= NSWidth(strip.bounds), @"The new-tab button stays reachable beside the scroller.");
+    [strip updateLayoutWithSettingsTab:settings selectedTab:first];
+    Expect(TabIsVisible(first, scroller), @"Selecting the first note scrolls it back into view.");
+
+    for (NSView *tab in document.subviews) {
+        if (tab != first) [tab removeFromSuperview];
+    }
+    [strip updateLayoutWithSettingsTab:nil selectedTab:first];
+    [window.contentView layoutSubtreeIfNeeded];
+    Expect(NSWidth(first.frame) == preferred && NSWidth(window.contentView.bounds) == 330,
+           @"Closing tabs restores their preferred width without resizing the window.");
+    [window close];
+    puts("PASS tab strip layout");
+}
+
 int main(void) {
     @autoreleasepool {
         NSApplication *app = NSApplication.sharedApplication;
@@ -561,6 +632,7 @@ int main(void) {
         [window makeFirstResponder:editor];
 
         TestSettingsDefaults();
+        TestTabStripLayout();
         TestOptionalEditorFeatures(editor);
         [editor configureMarkdownEnabled:YES checkboxesEnabled:YES sortCompletedTasks:YES];
         TestHeadingEditing(editor);
