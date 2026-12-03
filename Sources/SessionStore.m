@@ -161,6 +161,16 @@ static NPNote *NPNoteWithID(NSArray<NPNote *> *notes, NSString *identifier) {
 
 @implementation NPSession
 
+- (BOOL)moveNote:(NPNote *)note toInsertionIndex:(NSUInteger)index {
+    NSUInteger source = [self.notes indexOfObjectIdenticalTo:note];
+    if (source == NSNotFound || index > self.notes.count) return NO;
+    NSUInteger destination = index > source ? index - 1 : index;
+    if (source == destination) return NO;
+    [self.notes removeObjectAtIndex:source];
+    [self.notes insertObject:note atIndex:destination];
+    return YES;
+}
+
 - (instancetype)init {
     self = [super init];
     if (self) {

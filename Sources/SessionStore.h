@@ -26,6 +26,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)deferOpenNotes;
 - (nullable NPNote *)restoreSavedNotes;
+// The insertion index is a gap in the original order, including the gap after the last note.
+- (BOOL)moveNote:(NPNote *)note toInsertionIndex:(NSUInteger)index;
 
 + (nullable instancetype)loadFromURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)writeToURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;

@@ -24,6 +24,10 @@
     __weak NSView *_settingsTab;
     __weak NSView *_selectedTab;
     CGFloat _scrollbarHeight;
+    __weak NSView *_draggedTab;
+    NSBox *_insertionIndicator;
+    NSTimer *_dragTimer;
+    NSPoint _dragPoint;
 }
 
 - (instancetype)initWithNewTabButton:(NSButton *)button {
@@ -37,6 +41,14 @@
         _scroller.documentView = [[NSView alloc] initWithFrame:NSZeroRect];
         [self addSubview:_scroller];
         [self addSubview:button];
+        _insertionIndicator = [[NSBox alloc] initWithFrame:NSZeroRect];
+        _insertionIndicator.boxType = NSBoxCustom;
+        _insertionIndicator.borderWidth = 0;
+        _insertionIndicator.cornerRadius = 1;
+        _insertionIndicator.fillColor = NSColor.controlAccentColor;
+        _insertionIndicator.hidden = YES;
+        _insertionIndicator.accessibilityElement = NO;
+        [self addSubview:_insertionIndicator];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(scrollerStyleChanged:)
                                                    name:NSPreferredScrollerStyleDidChangeNotification object:nil];
     }
@@ -49,6 +61,108 @@
 
 - (NSSize)intrinsicContentSize {
     return NSMakeSize(NSViewNoIntrinsicMetric, 40 + _scrollbarHeight);
+}
+
+- (void)enableDraggingForTabButton:(NSButton *)button {
+    NSPanGestureRecognizer *pan = [[NSPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleTabDrag:)];
+    pan.delaysPrimaryMouseButtonEvents = YES;
+    [button addGestureRecognizer:pan];
+}
+
+- (void)dealloc {
+    [_dragTimer invalidate];
+}
+
+- (void)cancelTabDrag {
+    [_dragTimer invalidate];
+    _dragTimer = nil;
+    _draggedTab = nil;
+    _insertionIndicator.hidden = YES;
+}
+
+- (NSRect)visibleTabRow {
+    return [self convertRect:_scroller.contentView.bounds fromView:_scroller.contentView];
+}
+
+- (NSUInteger)insertionIndexAtPoint:(NSPoint)point {
+    NSRect row = [self visibleTabRow];
+    NSRect dropArea = NSMakeRect(NSMinX(self.bounds), NSMinY(row), NSWidth(self.bounds), NSHeight(row));
+    if (!NSPointInRect(point, dropArea) || NSPointInRect(point, _newTabButton.frame)) return NSNotFound;
+    CGFloat documentX = [self.tabDocument convertPoint:point fromView:self].x;
+    NSUInteger index = 0;
+    for (NSView *tab in self.tabDocument.subviews) {
+        if (tab == _settingsTab || documentX < NSMidX(tab.frame)) break;
+        index++;
+    }
+    return index;
+}
+
+- (void)updateDropIndicator {
+    NSUInteger index = [self insertionIndexAtPoint:_dragPoint];
+    NSArray<NSView *> *tabs = self.tabDocument.subviews;
+    if (index == NSNotFound || !tabs.count) {
+        _insertionIndicator.hidden = YES;
+        return;
+    }
+    CGFloat boundary = index < tabs.count ? NSMinX(tabs[index].frame) - 1.5 : NSMaxX(tabs.lastObject.frame);
+    CGFloat x = [self convertPoint:NSMakePoint(boundary, 0) fromView:self.tabDocument].x;
+    NSRect row = [self visibleTabRow];
+    x = MAX(NSMinX(row) + 1, MIN(NSMaxX(row) - 1, x));
+    _insertionIndicator.frame = NSMakeRect(x - 1, NSMinY(row) + 3, 2, MAX(0, NSHeight(row) - 6));
+    _insertionIndicator.hidden = NO;
+}
+
+- (void)scrollDuringTabDrag {
+    NSRect row = [self visibleTabRow];
+    if (!NSPointInRect(_dragPoint, row)) return;
+    const CGFloat edge = 20, step = 12;
+    CGFloat delta = 0;
+    if (_dragPoint.x < NSMinX(row) + edge) delta = -step;
+    else if (_dragPoint.x > NSMaxX(row) - edge) delta = step;
+    if (!delta) return;
+    NSClipView *clip = _scroller.contentView;
+    NSRect bounds = clip.bounds;
+    bounds.origin.x += delta;
+    [clip scrollToPoint:[clip constrainBoundsRect:bounds].origin];
+    [_scroller reflectScrolledClipView:clip];
+    [self updateDropIndicator];
+}
+
+- (void)handleTabDrag:(NSPanGestureRecognizer *)pan {
+    NSView *tab = pan.view.superview;
+    switch (pan.state) {
+        case NSGestureRecognizerStateBegan: {
+            if (tab.superview != self.tabDocument) return;
+            [self cancelTabDrag];
+            _draggedTab = tab;
+            __weak NPTabStrip *strip = self;
+            _dragTimer = [NSTimer timerWithTimeInterval:1.0 / 30 repeats:YES block:^(NSTimer *timer) {
+                [strip scrollDuringTabDrag];
+            }];
+            [NSRunLoop.mainRunLoop addTimer:_dragTimer forMode:NSRunLoopCommonModes];
+            _dragPoint = [pan locationInView:self];
+            [self updateDropIndicator];
+            break;
+        }
+        case NSGestureRecognizerStateChanged:
+            if (tab != _draggedTab) return;
+            _dragPoint = [pan locationInView:self];
+            [self updateDropIndicator];
+            break;
+        case NSGestureRecognizerStateEnded: {
+            if (tab != _draggedTab) return;
+            NSUInteger index = [self insertionIndexAtPoint:[pan locationInView:self]];
+            [self cancelTabDrag];
+            if (index != NSNotFound && self.reorderTab) self.reorderTab(tab, index);
+            break;
+        }
+        case NSGestureRecognizerStateCancelled:
+        case NSGestureRecognizerStateFailed:
+            if (tab == _draggedTab) [self cancelTabDrag];
+            break;
+        default:
+            break;
+    }
 }
 
 - (void)scrollerStyleChanged:(NSNotification *)notification {
