@@ -97,7 +97,7 @@ When writing between prewritten emphasis markers, press Right Arrow or Escape to
 | ⌥⇧⌘V | Paste as Markdown |
 | ⌘+ or ⌘= / ⌘− / ⌘0 | Increase / decrease / reset text size |
 
-Choose the theme, font, and text size in **Notepad → Settings…**. The System font is the default. Monospaced and Comic Sans MS (when installed) are also available. Code stays monospaced.
+Choose the theme, font, and text size in **Notepad → Settings… → Appearance**. The Font menu starts with System (the default) and Monospaced, followed by the font families installed on your Mac. Your choice applies to open and new notes and is remembered the next time you open Notepad. If the font is unavailable, Notepad uses System. Code stays monospaced.
 
 ## Drafts and files
 

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import "EditorTypography.h"
 #import "LiveEditor.h"
 #import "LiveMarkdown.h"
 #import "NotepadSettings.h"
@@ -22,6 +23,10 @@ static void Expect(BOOL condition, NSString *message) {
 - (NPBlockStyle)blockForParagraph:(NSRange)paragraph;
 - (BOOL)checkboxHitRectContainsPoint:(NSPoint)point;
 - (BOOL)toggleTaskAtPoint:(NSPoint)point origin:(NSPoint)origin;
+@end
+
+@interface NPSettingsViewController (FontPickerTests)
+@property (nonatomic, readonly) NSPopUpButton *fontPopup;
 @end
 
 @interface CheckboxCursorTestEditor : NPLiveEditor
@@ -487,6 +492,83 @@ static void TestSettingsDefaults(void) {
     puts("PASS settings defaults");
 }
 
+static NSFont *FontForWord(NPLiveEditor *editor, NSString *word) {
+    NSRange range = [editor.string rangeOfString:word];
+    return range.location == NSNotFound ? nil :
+        [editor.textStorage attribute:NSFontAttributeName atIndex:range.location effectiveRange:NULL];
+}
+
+static void TestEditorFontChoice(NPLiveEditor *editor) {
+    NSString *suite = NSUUID.UUID.UUIDString;
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NPRegisterSettingsDefaults(defaults);
+    NPSettingsViewController *settings = [[NPSettingsViewController alloc] initWithDefaults:defaults
+        settingsChanged:^{ [editor configureTextSize:14 fontName:NPPreferredEditorFontName(defaults)]; }
+        wordWrapChanged:^(BOOL wrap){}];
+    [settings refreshWithWordWrap:NO];
+    NSPopUpButton *picker = settings.fontPopup;
+    Expect([picker.selectedItem.representedObject isEqual:@(NPFontSystem)] &&
+           [NPPreferredEditorFontName(defaults) isEqual:@""], @"A fresh editor uses the System font.");
+    NSString *family = @"Helvetica";
+    NSInteger index = [picker indexOfItemWithRepresentedObject:family];
+    Expect(index >= 0, @"The font picker offers the installed Helvetica family.");
+
+    [editor configureMarkdownEnabled:YES checkboxesEnabled:NO sortCompletedTasks:NO];
+    NPBlockStyle trailing;
+    NSUInteger level;
+    NSAttributedString *note = NPDecodeMarkdownWithListLevel(@"# Heading\nBody **bold** *italic* `code`", &trailing, &level);
+    [editor loadDocument:note trailingBlock:trailing listLevel:level];
+    NSRange selection = [editor.string rangeOfString:@"Body"];
+    editor.selectedRange = selection;
+    NSDictionary *snapshot = editor.formattingSnapshot;
+    [picker selectItemAtIndex:index];
+    [picker sendAction:picker.action to:picker.target];
+    Expect([[defaults objectForKey:NPFontDefaultsKey] isEqual:family], @"Font choice persists by family name.");
+    Expect([editor.string isEqual:note.string] && NSEqualRanges(editor.selectedRange, selection) &&
+           [editor.formattingSnapshot isEqual:snapshot], @"Changing fonts preserves note text, selection and Markdown.");
+    NSFont *body = FontForWord(editor, @"Body");
+    NSFont *heading = FontForWord(editor, @"Heading");
+    NSFontManager *manager = NSFontManager.sharedFontManager;
+    Expect([body.familyName isEqual:family] && [heading.familyName isEqual:family] && heading.pointSize > body.pointSize,
+           @"Body and heading adopt the chosen family and keep distinct sizes.");
+    Expect(([manager traitsOfFont:FontForWord(editor, @"bold")] & NSBoldFontMask) != 0 &&
+           ([manager traitsOfFont:FontForWord(editor, @"italic")] & NSItalicFontMask) != 0,
+           @"Bold and italic remain distinct with the chosen font.");
+    Expect([FontForWord(editor, @"code") isEqual:[NSFont monospacedSystemFontOfSize:14 weight:NSFontWeightRegular]],
+           @"Inline code keeps its monospaced font.");
+
+    NSUserDefaults *reopened = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NPRegisterSettingsDefaults(reopened);
+    NPSettingsViewController *restored = [[NPSettingsViewController alloc] initWithDefaults:reopened
+        settingsChanged:^{} wordWrapChanged:^(BOOL wrap){}];
+    [restored refreshWithWordWrap:NO];
+    Expect([restored.fontPopup.selectedItem.representedObject isEqual:family] &&
+           [[NSFont fontWithName:NPPreferredEditorFontName(reopened) size:14].familyName isEqual:family],
+           @"Reopening Settings restores the editor's font family.");
+    [reopened setInteger:NPFontMonospaced forKey:NPFontDefaultsKey];
+    [restored refreshWithWordWrap:NO];
+    Expect(NPPreferredEditorFontName(reopened) == nil &&
+           [restored.fontPopup.selectedItem.representedObject isEqual:@(NPFontMonospaced)],
+           @"The original numeric Monospaced preference still applies.");
+    [reopened setInteger:NPFontComicSans forKey:NPFontDefaultsKey];
+    [restored refreshWithWordWrap:NO];
+    NSString *comic = NPComicSansFontName();
+    id expected = comic ? [NSFont fontWithName:comic size:14].familyName : @(NPFontSystem);
+    Expect([NPPreferredEditorFontName(reopened) isEqual:(comic ?: @"")] &&
+           [restored.fontPopup.selectedItem.representedObject isEqual:expected],
+           @"The original Comic Sans preference uses the font when installed and otherwise uses System.");
+    for (id value in @[@"Missing font family for Notepad tests", @99]) {
+        [reopened setObject:value forKey:NPFontDefaultsKey];
+        [restored refreshWithWordWrap:NO];
+        Expect([NPPreferredEditorFontName(reopened) isEqual:@""] &&
+               [restored.fontPopup.selectedItem.representedObject isEqual:@(NPFontSystem)],
+               @"An unavailable or unrecognized choice falls back to System in the editor and picker.");
+    }
+    [defaults removePersistentDomainForName:suite];
+    [editor configureTextSize:14 fontName:@""];
+    puts("PASS editor font choices");
+}
+
 static void TestSessionRoundTrip(void) {
     NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSURL *url = [[NSURL fileURLWithPath:directory isDirectory:YES] URLByAppendingPathComponent:@"session.json"];
@@ -634,6 +716,7 @@ int main(void) {
         TestSettingsDefaults();
         TestTabStripLayout();
         TestOptionalEditorFeatures(editor);
+        TestEditorFontChoice(editor);
         [editor configureMarkdownEnabled:YES checkboxesEnabled:YES sortCompletedTasks:YES];
         TestHeadingEditing(editor);
         TestInlineFormatting(editor);
