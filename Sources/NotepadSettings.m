@@ -124,7 +124,8 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
     [document addSubview:body];
 
     NSLayoutConstraint *preferredWidth = [body.widthAnchor constraintEqualToAnchor:document.widthAnchor constant:-40];
-    preferredWidth.priority = NSLayoutPriorityDefaultHigh;
+    // Keep the Settings column centered in the viewport without resizing the window to fit it.
+    preferredWidth.priority = NSLayoutPriorityWindowSizeStayPut - 1;
     [NSLayoutConstraint activateConstraints:@[
         [document.widthAnchor constraintEqualToAnchor:section.view.contentView.widthAnchor],
         [body.centerXAnchor constraintEqualToAnchor:document.centerXAnchor],
