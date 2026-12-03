@@ -5,7 +5,7 @@
 @property (nonatomic) BOOL showsTabsInSidebar;
 @property (nonatomic, copy) void (^reorderTab)(NSView *tab, NSUInteger insertionIndex);
 - (instancetype)initWithNewTabButton:(NSButton *)button;
-- (void)updateLayoutWithSettingsTab:(NSView *)settingsTab selectedTab:(NSView *)selectedTab;
+- (void)updateLayoutWithUtilityTabs:(NSArray<NSView *> *)utilityTabs selectedTab:(NSView *)selectedTab;
 - (void)enableDraggingForTabButton:(NSButton *)button;
 - (void)cancelTabDrag;
 @end

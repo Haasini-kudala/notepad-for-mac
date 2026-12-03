@@ -4,6 +4,8 @@
 #import "LiveEditor.h"
 #import "LiveMarkdown.h"
 #import "NotepadSettings.h"
+#import "KanbanBoard.h"
+#import "KanbanView.h"
 #import "SessionStore.h"
 #import "TabStrip.h"
 #include <math.h>
@@ -127,6 +129,11 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic, strong) NSBox *tabBarBackground;
 @property (nonatomic, strong) NPSettingsViewController *settingsController;
 @property (nonatomic, strong) NPTab *settingsTab;
+@property (nonatomic, strong) NPTab *kanbanTab;
+@property (nonatomic, strong) NPKanbanView *kanbanView;
+@property (nonatomic, strong) NPKanbanBoard *kanbanBoard;
+@property (nonatomic, strong) NSMenuItem *kanbanMenuItem;
+@property (nonatomic) BOOL kanbanEnabled;
 @property (nonatomic, strong) SPUStandardUpdaterController *updaterController;
 @property (nonatomic, strong) NSTitlebarAccessoryViewController *updateAccessory;
 @property (nonatomic, strong) NSMenuItem *formatMenuItem;
@@ -173,6 +180,8 @@ static NSDate *FileModificationDate(NSURL *url) {
 - (void)saveFile:(id)sender;
 - (void)saveFileAs:(id)sender;
 - (void)showSettings:(id)sender;
+- (void)showKanban:(id)sender;
+- (void)showError:(NSError *)error title:(NSString *)title;
 - (void)readSettings;
 - (void)applySettings;
 - (void)updateWordWrap:(BOOL)wrap;
@@ -313,6 +322,9 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [format addItem:MenuItem(@"Toggle Checkbox", @selector(toggleTask:), @"", 0, self)];
 
     NSMenu *view = Submenu(bar, @"View");
+    self.kanbanMenuItem = MenuItem(@"Kanban Board", @selector(showKanban:), @"", 0, self);
+    self.kanbanMenuItem.hidden = !self.kanbanEnabled;
+    [view addItem:self.kanbanMenuItem];
     NSMenu *textSize = Submenu(view, @"Text Size");
     NSMenuItem *increase = MenuItem(@"Increase Text Size", @selector(changeTextSize:), @"=", cmd, self);
     increase.tag = 1;
@@ -355,10 +367,16 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         self.settingsTab.selectButton.identifier = @"NotepadSettingsTabButton";
         self.settingsTab.closeButton.identifier = @"NotepadCloseSettingsTabButton";
     }
-    NSView *view = self.settingsController.view;
+    [self showUtilityView:self.settingsController.view sender:sender];
+    [self.settingsController focusSelectedCategory];
+}
+
+- (void)showUtilityView:(NSView *)view sender:(id)sender {
     if (!view.superview) {
         [self.window makeFirstResponder:nil];
         if (self.visibleNote) [self.editors[self.visibleNote.identifier] removeFromSuperview];
+        [self.settingsController.view removeFromSuperview];
+        [self.kanbanView removeFromSuperview];
         self.visibleNote = nil;
         view.frame = self.editorHost.bounds;
         view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -366,8 +384,44 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self rebuildTabs];
     }
     [self.window makeKeyAndOrderFront:sender];
-    [self.tabStrip.tabDocument scrollRectToVisible:self.settingsTab.frame];
-    [self.settingsController focusSelectedCategory];
+}
+
+- (NSURL *)kanbanURL {
+    return [self.sessionURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"kanban.json" isDirectory:NO];
+}
+
+- (BOOL)updateKanban:(BOOL (^)(NPKanbanBoard *))change {
+    NPKanbanBoard *candidate = [self.kanbanBoard copy];
+    if (!self.kanbanEnabled || !candidate || !change(candidate)) return NO;
+    NSError *error = nil;
+    if (![candidate writeToURL:[self kanbanURL] error:&error]) {
+        [self showError:error title:@"Couldn’t save the Kanban board."];
+        return NO;
+    }
+    self.kanbanBoard = candidate;
+    [self.kanbanView refreshWithBoard:candidate];
+    return YES;
+}
+
+- (void)showKanban:(id)sender {
+    if (!self.window || !self.kanbanEnabled) return;
+    if (!self.kanbanView) {
+        NSError *error = nil;
+        self.kanbanBoard = [NPKanbanBoard loadFromURL:[self kanbanURL] error:&error];
+        if (!self.kanbanBoard) {
+            [self showError:error title:@"Couldn’t open the Kanban board."];
+            return;
+        }
+        __weak NPApp *app = self;
+        self.kanbanView = [[NPKanbanView alloc] initWithBoard:self.kanbanBoard update:^BOOL(BOOL (^change)(NPKanbanBoard *)) {
+            return [app updateKanban:change];
+        }];
+        self.kanbanTab = [self makeTab];
+        self.kanbanTab.identifier = @"NotepadKanbanTab";
+        self.kanbanTab.selectButton.identifier = @"NotepadKanbanTabButton";
+        self.kanbanTab.closeButton.identifier = @"NotepadCloseKanbanTabButton";
+    }
+    [self showUtilityView:self.kanbanView sender:sender];
 }
 
 - (void)readSettings {
@@ -397,6 +451,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     self.dragToReorderTabs = [defaults boolForKey:NPDragToReorderTabsDefaultsKey];
     self.spellCheckingEnabled = [defaults boolForKey:NPSpellCheckDefaultsKey];
     self.clickablePastedURLs = [defaults boolForKey:NPClickablePastedURLsDefaultsKey];
+    self.kanbanEnabled = [defaults boolForKey:NPKanbanEnabledDefaultsKey];
 }
 
 - (void)updateFormattingMenus {
@@ -433,7 +488,9 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self configureEditorFeatures:editor];
     }
     [self updateFormattingMenus];
-    if (self.showsTabsInSidebar != wasSidebar || self.dragToReorderTabs != wasReorderingEnabled) [self rebuildTabs];
+    self.kanbanMenuItem.hidden = !self.kanbanEnabled;
+    if (!self.kanbanEnabled && self.kanbanTab) [self closeKanbanTab];
+    else if (self.showsTabsInSidebar != wasSidebar || self.dragToReorderTabs != wasReorderingEnabled) [self rebuildTabs];
     else [self updateTabLayout];
 }
 
@@ -487,8 +544,10 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         tab.selectedBackground = editorBackground;
         [tab setNeedsDisplay:YES];
     }
-    self.settingsTab.selectedBackground = editorBackground;
-    [self.settingsTab setNeedsDisplay:YES];
+    for (NPTab *tab in [self utilityTabs]) {
+        tab.selectedBackground = editorBackground;
+        [tab setNeedsDisplay:YES];
+    }
 }
 
 - (void)fontSetChanged:(NSNotification *)notification {
@@ -632,7 +691,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         self.tabStrip.showsTabsInSidebar = sidebar;
         [NSLayoutConstraint activateConstraints:sidebar ? self.sidebarTabLayout : self.topTabLayout];
     }
-    BOOL showsTabs = sidebar || self.alwaysShowsTabs || self.settingsTab || self.session.notes.count > 1;
+    BOOL showsTabs = sidebar || self.alwaysShowsTabs || self.settingsTab || self.kanbanTab || self.session.notes.count > 1;
     self.tabStrip.hidden = !showsTabs;
     self.tabSeparator.hidden = !showsTabs;
     self.tabStripHeight.active = !showsTabs;
@@ -808,6 +867,18 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     return tab;
 }
 
+- (NSArray<NPTab *> *)utilityTabs {
+    NSMutableArray<NPTab *> *tabs = [NSMutableArray arrayWithCapacity:2];
+    if (self.settingsTab) [tabs addObject:self.settingsTab];
+    if (self.kanbanTab) [tabs addObject:self.kanbanTab];
+    return tabs;
+}
+
+- (NPTab *)selectedTab {
+    if (self.visibleNote) return self.tabViews[self.visibleNote.identifier];
+    return self.kanbanView.superview ? self.kanbanTab : self.settingsTab;
+}
+
 - (void)rebuildTabs {
     // Keep editor views intact so tab switching preserves each tab’s undo stack.
     [self.tabStrip cancelTabDrag];
@@ -825,13 +896,15 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         }
         self.tabViews[note.identifier] = tab;
     }
-    if (self.settingsTab) {
-        [self.settingsTab displayTitle:@"Settings" toolTip:@"Settings" selected:!self.visibleNote];
-        [document addSubview:self.settingsTab];
+    NPTab *selected = [self selectedTab];
+    NSArray<NPTab *> *utilityTabs = [self utilityTabs];
+    for (NPTab *tab in utilityTabs) {
+        NSString *title = tab == self.settingsTab ? @"Settings" : @"Kanban";
+        [tab displayTitle:title toolTip:title selected:tab == selected];
+        [document addSubview:tab];
     }
     [self.window.contentView layoutSubtreeIfNeeded];
-    NPTab *selected = self.visibleNote ? self.tabViews[self.visibleNote.identifier] : self.settingsTab;
-    [self.tabStrip updateLayoutWithSettingsTab:self.settingsTab selectedTab:selected];
+    [self.tabStrip updateLayoutWithUtilityTabs:utilityTabs selectedTab:selected];
 }
 
 - (void)selectNote:(NPNote *)note {
@@ -841,6 +914,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self.window makeFirstResponder:nil];
         if (self.visibleNote) [self.editors[self.visibleNote.identifier] removeFromSuperview];
         [self.settingsController.view removeFromSuperview];
+        [self.kanbanView removeFromSuperview];
         self.visibleNote = note;
     }
     self.session.selectedID = note.identifier;
@@ -873,17 +947,32 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 
 - (void)tabClicked:(NSButton *)button {
     if (button.superview == self.settingsTab) [self showSettings:button];
+    else if (button.superview == self.kanbanTab) [self showKanban:button];
     else [self selectNote:[self noteForTabButton:button]];
 }
 
 - (void)tabCloseClicked:(NSButton *)button {
     if (button.superview == self.settingsTab) [self closeSettingsTab];
+    else if (button.superview == self.kanbanTab) [self closeKanbanTab];
     else [self closeNote:[self noteForTabButton:button]];
 }
 
 - (void)closeSettingsTab {
+    BOOL selected = [self selectedTab] == self.settingsTab;
     self.settingsTab = nil;
-    [self selectNote:self.visibleNote ?: [self lastSelectedNote]];
+    if (selected) [self selectNote:[self lastSelectedNote]];
+    else [self rebuildTabs];
+}
+
+- (void)closeKanbanTab {
+    BOOL selected = [self selectedTab] == self.kanbanTab;
+    if (selected) [self.window makeFirstResponder:nil];
+    [self.kanbanView removeFromSuperview];
+    self.kanbanView = nil;
+    self.kanbanBoard = nil;
+    self.kanbanTab = nil;
+    if (selected) [self selectNote:[self lastSelectedNote]];
+    else [self rebuildTabs];
 }
 
 - (void)newTab:(id)sender {
@@ -919,6 +1008,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 
 - (void)closeTab:(id)sender {
     if (self.visibleNote) [self closeNote:self.visibleNote];
+    else if (self.kanbanView.superview) [self closeKanbanTab];
     else if (self.settingsTab) [self closeSettingsTab];
 }
 
@@ -946,13 +1036,12 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 }
 
 - (void)cycleTabs:(NSInteger)offset {
-    NSInteger noteCount = (NSInteger)self.session.notes.count;
-    NSInteger count = noteCount + (self.settingsTab != nil);
-    NSInteger index = self.visibleNote ? (NSInteger)[self.session.notes indexOfObjectIdenticalTo:self.visibleNote] : noteCount;
-    if (count < 2 || index < 0 || index >= count) return;
-    NSInteger next = (index + offset + count) % count;
-    if (next == noteCount) [self showSettings:nil];
-    else [self selectNote:self.session.notes[next]];
+    NSArray<NSView *> *tabs = self.tabStrip.tabDocument.subviews;
+    NSInteger count = (NSInteger)tabs.count;
+    NSUInteger current = [tabs indexOfObjectIdenticalTo:[self selectedTab]];
+    if (count < 2 || current == NSNotFound) return;
+    NPTab *next = (NPTab *)tabs[((NSInteger)current + offset + count) % count];
+    [self tabClicked:next.selectButton];
 }
 
 - (void)nextTab:(id)sender { [self cycleTabs:1]; }
@@ -996,7 +1085,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     if (item.action == @selector(restoreSavedTabs:)) return self.session.savedNotes.count > 0;
     if (item.action == @selector(reopenTab:)) return self.session.closedNotes.count > 0;
     if (item.action == @selector(nextTab:) || item.action == @selector(previousTab:)) {
-        return self.settingsTab != nil || self.session.notes.count > 1;
+        return self.session.notes.count + [self utilityTabs].count > 1;
     }
     if (item.action == @selector(saveFile:) || item.action == @selector(saveFileAs:)) return self.visibleNote != nil;
     if (item.action == @selector(formatInline:)) return self.markdownEnabled && [self activeEditor].selectedRange.length > 0;

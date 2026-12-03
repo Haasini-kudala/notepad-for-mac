@@ -34,6 +34,7 @@ extern NSString *const NPShowTabsInSidebarDefaultsKey;
 extern NSString *const NPDragToReorderTabsDefaultsKey;
 extern NSString *const NPSpellCheckDefaultsKey;
 extern NSString *const NPClickablePastedURLsDefaultsKey;
+extern NSString *const NPKanbanEnabledDefaultsKey;
 
 void NPRegisterSettingsDefaults(NSUserDefaults *defaults);
 NSColor *NPCustomThemeBackgroundColor(NSUserDefaults *defaults);
