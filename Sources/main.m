@@ -5,6 +5,7 @@
 #import "LiveMarkdown.h"
 #import "NotepadSettings.h"
 #import "SessionStore.h"
+#import "TabStrip.h"
 
 static NSUInteger SavedListLevel(NSDictionary *formatting) {
     id value = formatting[@"trailingListLevel"];
@@ -62,6 +63,13 @@ static NSDate *FileModificationDate(NSURL *url) {
     [self displayTitle:title toolTip:note.filePath ?: title selected:selected];
 }
 
+- (void)layout {
+    [super layout];
+    CGFloat width = NSWidth(self.bounds);
+    self.selectButton.frame = NSMakeRect(10, 1, MAX(0, width - 38), 30);
+    self.closeButton.frame = NSMakeRect(width - 27, 4, 24, 24);
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
     if (!self.selected) return;
@@ -75,29 +83,11 @@ static NSDate *FileModificationDate(NSURL *url) {
 }
 @end
 
-@interface NPTabScroller : NSScrollView
-@end
-
-@implementation NPTabScroller
-- (void)scrollWheel:(NSEvent *)event {
-    NSClipView *clip = self.contentView;
-    if (event.scrollingDeltaX == 0 && event.scrollingDeltaY != 0 &&
-        NSWidth(self.documentView.frame) > NSWidth(clip.bounds)) {
-        NSPoint origin = clip.bounds.origin;
-        origin.x -= event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 12);
-        [clip scrollToPoint:[clip constrainScrollPoint:origin]];
-        [self reflectScrolledClipView:clip];
-        return;
-    }
-    [super scrollWheel:event];
-}
-@end
-
 @interface NPApp : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate,
                              SPUStandardUserDriverDelegate>
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) NSView *editorHost;
-@property (nonatomic, strong) NSView *tabStrip;
+@property (nonatomic, strong) NPTabStrip *tabStrip;
 @property (nonatomic, strong) NSBox *tabSeparator;
 @property (nonatomic, strong) NSLayoutConstraint *tabStripHeight;
 @property (nonatomic, strong) NSLayoutConstraint *tabSeparatorHeight;
@@ -119,9 +109,6 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic) BOOL restoresTabs;
 @property (nonatomic) BOOL alwaysShowsTabs;
 @property (nonatomic) BOOL spellCheckingEnabled;
-@property (nonatomic, strong) NPTabScroller *tabScroller;
-@property (nonatomic, strong) NSView *tabDocument;
-@property (nonatomic, strong) NSLayoutConstraint *tabWidth;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NPTab *> *tabViews;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSScrollView *> *editors;
 @property (nonatomic, strong) NSMutableArray<NSString *> *pendingOpenPaths;
@@ -323,7 +310,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     }
     [self.settingsController refreshWithWordWrap:self.session.wrapsLines];
     if (!self.settingsTab) {
-        self.settingsTab = [self makeTabWithWidth:104];
+        self.settingsTab = [self makeTab];
         self.settingsTab.identifier = @"NotepadSettingsTab";
         self.settingsTab.selectButton.identifier = @"NotepadSettingsTabButton";
         self.settingsTab.closeButton.identifier = @"NotepadCloseSettingsTabButton";
@@ -339,7 +326,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self rebuildTabs];
     }
     [self.window makeKeyAndOrderFront:sender];
-    [self.tabDocument scrollRectToVisible:self.settingsTab.frame];
+    [self.tabStrip.tabDocument scrollRectToVisible:self.settingsTab.frame];
     [self.settingsController focusSelectedCategory];
 }
 
@@ -469,7 +456,8 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [self.window setFrameAutosaveName:@"Notepad Window"];
 
     NSView *root = self.window.contentView;
-    NSView *strip = [[NSView alloc] initWithFrame:NSZeroRect];
+    NSButton *add = IconButton(@"plus", @"New Tab (⌘T)", self, @selector(newTab:));
+    NPTabStrip *strip = [[NPTabStrip alloc] initWithNewTabButton:add];
     strip.translatesAutoresizingMaskIntoConstraints = NO;
     self.tabStrip = strip;
     NSBox *background = [[NSBox alloc] initWithFrame:NSZeroRect];
@@ -477,25 +465,8 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     background.borderType = NSNoBorder;
     background.fillColor = [self toolbarBackground];
     background.translatesAutoresizingMaskIntoConstraints = NO;
-    [strip addSubview:background];
+    [strip addSubview:background positioned:NSWindowBelow relativeTo:nil];
     self.tabBarBackground = background;
-
-    self.tabScroller = [[NPTabScroller alloc] initWithFrame:NSZeroRect];
-    self.tabScroller.drawsBackground = NO;
-    self.tabScroller.hasHorizontalScroller = YES;
-    self.tabScroller.scrollerStyle = NSScrollerStyleOverlay;
-    self.tabScroller.autohidesScrollers = YES;
-    self.tabScroller.translatesAutoresizingMaskIntoConstraints = NO;
-    [strip addSubview:self.tabScroller];
-    self.tabDocument = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 0, 32)];
-    self.tabScroller.documentView = self.tabDocument;
-    self.tabWidth = [self.tabScroller.widthAnchor constraintEqualToConstant:0];
-    // Keep the tab strip scrollable when the tabs are wider than the window.
-    self.tabWidth.priority = NSLayoutPriorityWindowSizeStayPut - 1;
-
-    NSButton *add = IconButton(@"plus", @"New Tab (⌘T)", self, @selector(newTab:));
-    add.translatesAutoresizingMaskIntoConstraints = NO;
-    [strip addSubview:add];
 
     NSBox *separator = [[NSBox alloc] initWithFrame:NSZeroRect];
     separator.boxType = NSBoxCustom;
@@ -507,7 +478,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     }];
     separator.translatesAutoresizingMaskIntoConstraints = NO;
     self.tabSeparator = separator;
-    self.tabStripHeight = [strip.heightAnchor constraintEqualToConstant:40];
+    self.tabStripHeight = [strip.heightAnchor constraintEqualToConstant:0];
     self.tabSeparatorHeight = [separator.heightAnchor constraintEqualToConstant:1];
     self.editorHost = [[NSView alloc] initWithFrame:NSZeroRect];
     self.editorHost.translatesAutoresizingMaskIntoConstraints = NO;
@@ -526,20 +497,10 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [strip.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [strip.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [strip.topAnchor constraintEqualToAnchor:root.topAnchor],
-        self.tabStripHeight,
         [background.leadingAnchor constraintEqualToAnchor:strip.leadingAnchor],
         [background.trailingAnchor constraintEqualToAnchor:strip.trailingAnchor],
         [background.topAnchor constraintEqualToAnchor:strip.topAnchor],
         [background.bottomAnchor constraintEqualToAnchor:strip.bottomAnchor],
-        [self.tabScroller.leadingAnchor constraintEqualToAnchor:strip.leadingAnchor constant:9],
-        [self.tabScroller.trailingAnchor constraintEqualToAnchor:add.leadingAnchor constant:-5],
-        [self.tabScroller.centerYAnchor constraintEqualToAnchor:strip.centerYAnchor],
-        [self.tabScroller.heightAnchor constraintEqualToConstant:32],
-        self.tabWidth,
-        [add.trailingAnchor constraintLessThanOrEqualToAnchor:strip.trailingAnchor constant:-8],
-        [add.centerYAnchor constraintEqualToAnchor:strip.centerYAnchor],
-        [add.widthAnchor constraintEqualToConstant:32],
-        [add.heightAnchor constraintEqualToConstant:30],
         [separator.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [separator.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [separator.topAnchor constraintEqualToAnchor:strip.bottomAnchor],
@@ -558,7 +519,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     BOOL showsTabs = self.alwaysShowsTabs || self.settingsTab || self.session.notes.count > 1;
     self.tabStrip.hidden = !showsTabs;
     self.tabSeparator.hidden = !showsTabs;
-    self.tabStripHeight.constant = showsTabs ? 40 : 0;
+    self.tabStripHeight.active = !showsTabs;
     self.tabSeparatorHeight.constant = showsTabs ? 1 : 0;
 }
 
@@ -715,15 +676,13 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     return scroll;
 }
 
-- (NPTab *)makeTabWithWidth:(CGFloat)width {
-    NPTab *tab = [[NPTab alloc] initWithFrame:NSMakeRect(0, 0, width, 32)];
+- (NPTab *)makeTab {
+    NPTab *tab = [[NPTab alloc] initWithFrame:NSZeroRect];
     NSButton *select = [NSButton buttonWithTitle:@"" target:self action:@selector(tabClicked:)];
-    select.frame = NSMakeRect(10, 1, width - 38, 30);
     select.bordered = NO;
     select.alignment = NSTextAlignmentLeft;
     select.cell.lineBreakMode = NSLineBreakByTruncatingTail;
     NSButton *close = IconButton(@"xmark", @"Close Tab", self, @selector(tabCloseClicked:));
-    close.frame = NSMakeRect(width - 27, 4, 24, 24);
     close.contentTintColor = NSColor.secondaryLabelColor;
     tab.selectButton = select;
     tab.closeButton = close;
@@ -735,28 +694,24 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 
 - (void)rebuildTabs {
     // Keep editor views intact so tab switching preserves each tab’s undo stack.
-    for (NSView *view in self.tabDocument.subviews) [view removeFromSuperview];
+    NSView *document = self.tabStrip.tabDocument;
+    for (NSView *view in document.subviews) [view removeFromSuperview];
     [self.tabViews removeAllObjects];
-    CGFloat position = 0;
     for (NPNote *note in self.session.notes) {
-        NPTab *tab = [self makeTabWithWidth:166];
+        NPTab *tab = [self makeTab];
         tab.identifier = note.identifier;
-        [tab setFrameOrigin:NSMakePoint(position, 0)];
         [tab displayNote:note selected:note == self.visibleNote];
-        [self.tabDocument addSubview:tab];
+        [document addSubview:tab];
         self.tabViews[note.identifier] = tab;
-        position += NSWidth(tab.frame) + 3;
     }
     if (self.settingsTab) {
-        [self.settingsTab setFrameOrigin:NSMakePoint(position, 0)];
         [self.settingsTab displayTitle:@"Settings" toolTip:@"Settings" selected:!self.visibleNote];
-        [self.tabDocument addSubview:self.settingsTab];
-        position += NSWidth(self.settingsTab.frame) + 3;
+        [document addSubview:self.settingsTab];
     }
-    [self.tabDocument setFrameSize:NSMakeSize(position, 32)];
-    self.tabWidth.constant = position;
     [self updateTabBarVisibility];
     [self.window.contentView layoutSubtreeIfNeeded];
+    NPTab *selected = self.visibleNote ? self.tabViews[self.visibleNote.identifier] : self.settingsTab;
+    [self.tabStrip updateLayoutWithSettingsTab:self.settingsTab selectedTab:selected];
 }
 
 - (void)selectNote:(NPNote *)note {
@@ -776,7 +731,6 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self applyWrappingToEditor:scroll];
     }
     [self rebuildTabs];
-    [self.tabDocument scrollRectToVisible:self.tabViews[note.identifier].frame];
     [self.window makeFirstResponder:scroll.documentView];
     if (changed) [self scheduleSave];
 }
@@ -830,7 +784,6 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     } else {
         if ([note.identifier isEqualToString:self.session.selectedID]) self.session.selectedID = neighbor.identifier;
         [self rebuildTabs];
-        [self.tabDocument scrollRectToVisible:self.settingsTab.frame];
     }
     self.needsSave = YES;
     [self saveSessionShowingError:NO];
