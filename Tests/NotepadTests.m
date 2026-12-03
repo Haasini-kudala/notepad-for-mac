@@ -944,15 +944,116 @@ static BOOL TabIsVisible(NSView *tab, NSScrollView *scroller) {
            NSMaxX(tab.frame) <= NSMaxX(visible) + 0.5;
 }
 
-static NSButton *SettingsSwitchInView(NSView *view, NSString *key) {
-    if ([view isKindOfClass:NSButton.class] && [view.identifier isEqualToString:key]) {
-        return (NSButton *)view;
+static NSControl *SettingsControlInView(NSView *view, NSString *key) {
+    if ([view isKindOfClass:NSControl.class] && [view.identifier isEqualToString:key]) {
+        return (NSControl *)view;
     }
     for (NSView *subview in view.subviews) {
-        NSButton *button = SettingsSwitchInView(subview, key);
-        if (button) return button;
+        NSControl *control = SettingsControlInView(subview, key);
+        if (control) return control;
     }
     return nil;
+}
+
+static NSButton *SettingsSwitchInView(NSView *view, NSString *key) {
+    NSControl *control = SettingsControlInView(view, key);
+    return [control isKindOfClass:NSButton.class] ? (NSButton *)control : nil;
+}
+
+static BOOL IsOpaqueRGB(NSColor *color, CGFloat red, CGFloat green, CGFloat blue) {
+    NSColor *rgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return rgb && fabs(rgb.redComponent - red) < 0.001 && fabs(rgb.greenComponent - green) < 0.001 &&
+           fabs(rgb.blueComponent - blue) < 0.001 && fabs(rgb.alphaComponent - 1) < 0.001;
+}
+
+static void ShowAppearanceSettings(NPSettingsViewController *settings) {
+    [settings refreshWithWordWrap:NO];
+    NSPopUpButton *category = settings.categoryPicker;
+    [category selectItemWithTitle:@"Appearance"];
+    [category sendAction:category.action to:category.target];
+}
+
+static void TestCustomThemeSettings(void) {
+    NSString *suite = [@"org.example.notepad.theme-tests." stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NPRegisterSettingsDefaults(defaults);
+    __block NSUInteger changes = 0;
+    NPSettingsViewController *settings = [[NPSettingsViewController alloc] initWithDefaults:defaults
+        settingsChanged:^{ changes++; } wordWrapChanged:^(BOOL wrap) {}];
+    ShowAppearanceSettings(settings);
+    NSButton *toggle = SettingsSwitchInView(settings.view, NPCustomThemeEnabledDefaultsKey);
+    NSColorWell *background = (NSColorWell *)SettingsControlInView(settings.view, NPCustomThemeBackgroundDefaultsKey);
+    NSColorWell *text = (NSColorWell *)SettingsControlInView(settings.view, NPCustomThemeTextDefaultsKey);
+    NSSlider *transparency = (NSSlider *)SettingsControlInView(settings.view, NPCustomThemeTransparencyDefaultsKey);
+    Expect(toggle && [background isKindOfClass:NSColorWell.class] && [text isKindOfClass:NSColorWell.class] &&
+           [transparency isKindOfClass:NSSlider.class], @"Appearance offers a custom theme switch, two color wells, and a slider.");
+    Expect(toggle.enabled && toggle.state == NSControlStateValueOff && !background.enabled && !text.enabled &&
+           !transparency.enabled && ![defaults boolForKey:NPCustomThemeEnabledDefaultsKey] &&
+           transparency.doubleValue == 0,
+           @"A fresh installation uses its regular theme and the custom background starts opaque.");
+    NSColor *defaultBackground = NPCustomThemeBackgroundColor(defaults);
+    NSColor *defaultText = NPCustomThemeTextColor(defaults);
+    toggle.state = NSControlStateValueOn;
+    [toggle sendAction:toggle.action to:toggle.target];
+    Expect([defaults boolForKey:NPCustomThemeEnabledDefaultsKey] && background.enabled &&
+           text.enabled && transparency.enabled && changes > 0,
+           @"Enabling the custom theme saves the choice and makes the controls usable.");
+
+    background.color = [NSColor colorWithSRGBRed:0.125 green:0.25 blue:0.375 alpha:0.5];
+    [background sendAction:background.action to:background.target];
+    Expect(IsOpaqueRGB(NPCustomThemeBackgroundColor(defaults), 0.125, 0.25, 0.375) &&
+           [NPCustomThemeTextColor(defaults) isEqual:defaultText],
+           @"Changing the background stores only its RGB channels and leaves the text color alone.");
+    text.color = [NSColor colorWithSRGBRed:0.875 green:0.75 blue:0.625 alpha:0.75];
+    [text sendAction:text.action to:text.target];
+    transparency.doubleValue = 0.35;
+    [transparency sendAction:transparency.action to:transparency.target];
+    Expect(IsOpaqueRGB(NPCustomThemeTextColor(defaults), 0.875, 0.75, 0.625) &&
+           IsOpaqueRGB(NPCustomThemeBackgroundColor(defaults), 0.125, 0.25, 0.375) &&
+           fabs(NPCustomThemeTransparency(defaults) - 0.35) < 0.001,
+           @"Text color and background transparency are independent of the background color.");
+
+    toggle.state = NSControlStateValueOff;
+    [toggle sendAction:toggle.action to:toggle.target];
+    Expect(![defaults boolForKey:NPCustomThemeEnabledDefaultsKey] && !background.enabled && !text.enabled &&
+           !transparency.enabled && fabs(NPCustomThemeTransparency(defaults) - 0.35) < 0.001,
+           @"Turning the custom theme off disables the controls and retains their values.");
+
+    NSUserDefaults *reopened = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NPRegisterSettingsDefaults(reopened);
+    NPSettingsViewController *restored = [[NPSettingsViewController alloc] initWithDefaults:reopened
+        settingsChanged:^{} wordWrapChanged:^(BOOL wrap) {}];
+    ShowAppearanceSettings(restored);
+    NSButton *restoredToggle = SettingsSwitchInView(restored.view, NPCustomThemeEnabledDefaultsKey);
+    Expect(restoredToggle && restoredToggle.state == NSControlStateValueOff,
+           @"A fresh Settings controller restores the saved theme switch.");
+    restoredToggle.state = NSControlStateValueOn;
+    [restoredToggle sendAction:restoredToggle.action to:restoredToggle.target];
+    NSColorWell *restoredBackground = (NSColorWell *)SettingsControlInView(restored.view, NPCustomThemeBackgroundDefaultsKey);
+    NSColorWell *restoredText = (NSColorWell *)SettingsControlInView(restored.view, NPCustomThemeTextDefaultsKey);
+    NSSlider *restoredTransparency = (NSSlider *)SettingsControlInView(restored.view, NPCustomThemeTransparencyDefaultsKey);
+    Expect(restoredBackground.enabled && restoredText.enabled && restoredTransparency.enabled &&
+           IsOpaqueRGB(restoredBackground.color, 0.125, 0.25, 0.375) &&
+           IsOpaqueRGB(restoredText.color, 0.875, 0.75, 0.625) &&
+           fabs(restoredTransparency.doubleValue - 0.35) < 0.001,
+           @"Re-enabling the theme after reopening Settings restores both colors and the slider.");
+    restoredTransparency.doubleValue = 0;
+    [restoredTransparency sendAction:restoredTransparency.action to:restoredTransparency.target];
+    Expect(NPCustomThemeTransparency(reopened) == 0, @"The slider can return the custom background to opaque.");
+
+    [reopened setObject:@[@0.2, @1.2, @0.4] forKey:NPCustomThemeBackgroundDefaultsKey];
+    [reopened setObject:@[@"invalid", @0.3, @0.4] forKey:NPCustomThemeTextDefaultsKey];
+    [reopened setObject:@"invalid" forKey:NPCustomThemeTransparencyDefaultsKey];
+    Expect([NPCustomThemeBackgroundColor(reopened) isEqual:defaultBackground] &&
+           [NPCustomThemeTextColor(reopened) isEqual:defaultText] && NPCustomThemeTransparency(reopened) == 0,
+           @"Malformed stored colors and transparency use their safe defaults.");
+    [reopened setDouble:-0.2 forKey:NPCustomThemeTransparencyDefaultsKey];
+    BOOL clampsLow = NPCustomThemeTransparency(reopened) == 0;
+    [reopened setDouble:1.2 forKey:NPCustomThemeTransparencyDefaultsKey];
+    Expect(clampsLow && fabs(NPCustomThemeTransparency(reopened) - restoredTransparency.maxValue) < 0.001,
+           @"Transparency outside the slider's range is clamped on read.");
+    [defaults removePersistentDomainForName:suite];
+    puts("PASS custom theme settings");
 }
 
 static void TestChecklistDragSetting(void) {
@@ -1228,6 +1329,7 @@ int main(void) {
         [window makeFirstResponder:editor];
 
         TestSettingsDefaults();
+        TestCustomThemeSettings();
         TestSpellCheckingLifecycle();
         TestChecklistDragSetting();
         TestTabSidebarSettings();

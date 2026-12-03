@@ -1,7 +1,12 @@
 #import "NotepadSettings.h"
 #import "EditorTypography.h"
+#include <math.h>
 
 NSString *const NPThemeDefaultsKey = @"NotepadTheme";
+NSString *const NPCustomThemeEnabledDefaultsKey = @"NotepadCustomThemeEnabled";
+NSString *const NPCustomThemeBackgroundDefaultsKey = @"NotepadCustomThemeBackground";
+NSString *const NPCustomThemeTextDefaultsKey = @"NotepadCustomThemeText";
+NSString *const NPCustomThemeTransparencyDefaultsKey = @"NotepadCustomThemeTransparency";
 NSString *const NPTextSizeDefaultsKey = @"NotepadTextSize";
 NSString *const NPFontDefaultsKey = @"NotepadFont";
 NSString *const NPMarkdownDefaultsKey = @"NotepadMarkdown";
@@ -14,6 +19,41 @@ NSString *const NPShowTabsInSidebarDefaultsKey = @"NotepadShowTabsInSidebar";
 NSString *const NPDragToReorderTabsDefaultsKey = @"NotepadDragToReorderTabs";
 NSString *const NPSpellCheckDefaultsKey = @"NotepadSpellCheck";
 NSString *const NPClickablePastedURLsDefaultsKey = @"NotepadClickablePastedURLs";
+
+static const CGFloat NPCustomThemeMaximumTransparency = 0.65;
+
+static NSColor *CustomThemeColor(NSUserDefaults *defaults, NSString *key, CGFloat defaultShade) {
+    id stored = [defaults objectForKey:key];
+    if ([stored isKindOfClass:NSArray.class] && [stored count] == 3) {
+        CGFloat rgb[3];
+        NSUInteger index = 0;
+        for (id value in (NSArray *)stored) {
+            if (![value isKindOfClass:NSNumber.class]) break;
+            CGFloat component = [value doubleValue];
+            if (!isfinite(component) || component < 0 || component > 1) break;
+            rgb[index++] = component;
+        }
+        if (index == 3) return [NSColor colorWithSRGBRed:rgb[0] green:rgb[1] blue:rgb[2] alpha:1];
+    }
+    return [NSColor colorWithSRGBRed:defaultShade green:defaultShade blue:defaultShade alpha:1];
+}
+
+NSColor *NPCustomThemeBackgroundColor(NSUserDefaults *defaults) {
+    return CustomThemeColor(defaults, NPCustomThemeBackgroundDefaultsKey, 1);
+}
+
+NSColor *NPCustomThemeTextColor(NSUserDefaults *defaults) {
+    return CustomThemeColor(defaults, NPCustomThemeTextDefaultsKey, 0.09);
+}
+
+static CGFloat ConstrainCustomThemeTransparency(CGFloat value) {
+    return isfinite(value) ? MAX(0, MIN(value, NPCustomThemeMaximumTransparency)) : 0;
+}
+
+CGFloat NPCustomThemeTransparency(NSUserDefaults *defaults) {
+    id stored = [defaults objectForKey:NPCustomThemeTransparencyDefaultsKey];
+    return [stored isKindOfClass:NSNumber.class] ? ConstrainCustomThemeTransparency([stored doubleValue]) : 0;
+}
 
 static id StoredFontChoice(NSUserDefaults *defaults) {
     id choice = [defaults objectForKey:NPFontDefaultsKey];
@@ -37,6 +77,8 @@ NSString *NPPreferredEditorFontName(NSUserDefaults *defaults) {
 void NPRegisterSettingsDefaults(NSUserDefaults *defaults) {
     [defaults registerDefaults:@{
         NPThemeDefaultsKey: @(NPThemeSystem),
+        NPCustomThemeEnabledDefaultsKey: @NO,
+        NPCustomThemeTransparencyDefaultsKey: @0,
         NPTextSizeDefaultsKey: @(NPDefaultEditorTextSize()),
         NPFontDefaultsKey: @(NPFontSystem),
         NPMarkdownDefaultsKey: @NO,
@@ -350,6 +392,10 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 @property (nonatomic, strong) NPSettingsToggle *wrapSwitch;
 @property (nonatomic, strong) NPSettingsToggle *automaticUpdateChecksSwitch;
 @property (nonatomic, strong) NSPopUpButton *themePopup;
+@property (nonatomic, strong) NSColorWell *customThemeBackgroundWell;
+@property (nonatomic, strong) NSColorWell *customThemeTextWell;
+@property (nonatomic, strong) NSSlider *customThemeTransparencySlider;
+@property (nonatomic, strong) NSTextField *customThemeTransparencyLabel;
 @property (nonatomic, strong) NSPopUpButton *fontPopup;
 @property (nonatomic, copy) NSArray<NSString *> *fontFamilies;
 @property (nonatomic, strong) NSTextField *textSizeLabel;
@@ -569,10 +615,11 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     NPSettingsToggle *showTabs = [self switchWithKey:NPAlwaysShowTabsDefaultsKey];
     NPSettingsToggle *reorderTabs = [self switchWithKey:NPDragToReorderTabsDefaultsKey];
     NPSettingsToggle *sidebarTabs = [self switchWithKey:NPShowTabsInSidebarDefaultsKey];
+    NPSettingsToggle *customTheme = [self switchWithKey:NPCustomThemeEnabledDefaultsKey];
     showTabs.toolTip = @"The tab bar still appears when more than one tab is open.";
     self.topTabSwitches = @[showTabs, reorderTabs];
     self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, self.reorderChecklistsSwitch,
-                             spellCheck, pastedURLs, restore, showTabs, reorderTabs, sidebarTabs];
+                             spellCheck, pastedURLs, restore, showTabs, reorderTabs, sidebarTabs, customTheme];
     self.automaticUpdateChecksSwitch = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     self.automaticUpdateChecksSwitch.identifier = @"NotepadAutomaticUpdates";
 
@@ -602,6 +649,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
         ]],
         [NPSettingsSection sectionWithTitle:@"Appearance" symbol:@"circle.lefthalf.filled" groups:@[
             SettingsGroup(@"Window & editor", @"textformat", [self appearanceRows]),
+            SettingsGroup(@"Custom Theme", @"paintpalette", [self customThemeRowsWithSwitch:customTheme]),
         ]],
         [NPSettingsSection sectionWithTitle:@"Updates" symbol:@"arrow.down.circle" groups:@[
             SettingsGroup(@"Update checks", @"arrow.clockwise", @[
@@ -653,6 +701,59 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     ];
 }
 
+- (NSColorWell *)customThemeColorWellWithKey:(NSString *)key {
+    NSColorWell *well = [NSColorWell colorWellWithStyle:NSColorWellStyleMinimal];
+    if (@available(macOS 14.0, *)) well.supportsAlpha = NO;
+    well.identifier = key;
+    well.target = self;
+    well.action = @selector(changeCustomThemeColor:);
+    return well;
+}
+
+- (NSArray<NSView *> *)customThemeRowsWithSwitch:(NPSettingsToggle *)toggle {
+    self.customThemeBackgroundWell = [self customThemeColorWellWithKey:NPCustomThemeBackgroundDefaultsKey];
+    self.customThemeTextWell = [self customThemeColorWellWithKey:NPCustomThemeTextDefaultsKey];
+    self.customThemeTransparencySlider = [NSSlider sliderWithValue:0 minValue:0 maxValue:NPCustomThemeMaximumTransparency
+                                                           target:self action:@selector(changeCustomThemeTransparency:)];
+    self.customThemeTransparencySlider.identifier = NPCustomThemeTransparencyDefaultsKey;
+    self.customThemeTransparencySlider.continuous = YES;
+    self.customThemeTransparencySlider.controlSize = NSControlSizeSmall;
+    self.customThemeTransparencySlider.accessibilityLabel = @"Background transparency";
+    self.customThemeTransparencySlider.accessibilityHelp = @"Zero keeps the editor background opaque.";
+    self.customThemeTransparencyLabel = [NSTextField labelWithString:@""];
+    self.customThemeTransparencyLabel.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightRegular];
+    self.customThemeTransparencyLabel.textColor = SettingsMutedColor();
+
+    NSView *transparencySummary = SettingsRow(@"circle.dotted", @"Background transparency",
+                                              @"Add a matte effect to the editor.", self.customThemeTransparencyLabel);
+    self.customThemeTransparencyLabel.accessibilityElement = NO;
+
+    // The slider gets its own line so it remains usable beside the tab sidebar.
+    NSView *sliderRow = [[NSView alloc] initWithFrame:NSZeroRect];
+    NSSlider *slider = self.customThemeTransparencySlider;
+    slider.translatesAutoresizingMaskIntoConstraints = NO;
+    [sliderRow addSubview:slider];
+    [NSLayoutConstraint activateConstraints:@[
+        [slider.leadingAnchor constraintEqualToAnchor:sliderRow.leadingAnchor constant:52],
+        [slider.trailingAnchor constraintEqualToAnchor:sliderRow.trailingAnchor constant:-14],
+        [slider.topAnchor constraintEqualToAnchor:sliderRow.topAnchor],
+        [slider.bottomAnchor constraintEqualToAnchor:sliderRow.bottomAnchor constant:-12],
+    ]];
+    NSStackView *transparencyRow = [NSStackView stackViewWithViews:@[transparencySummary, sliderRow]];
+    transparencyRow.orientation = NSUserInterfaceLayoutOrientationVertical;
+    transparencyRow.alignment = NSLayoutAttributeLeading;
+    transparencyRow.spacing = 0;
+    [transparencySummary.widthAnchor constraintEqualToAnchor:transparencyRow.widthAnchor].active = YES;
+    [sliderRow.widthAnchor constraintEqualToAnchor:transparencyRow.widthAnchor].active = YES;
+
+    return @[
+        SettingsRow(@"paintpalette", @"Use a custom theme", @"Personalize the colors in your notes.", toggle),
+        SettingsRow(@"square.fill", @"Background color", @"Choose the color behind your notes.", self.customThemeBackgroundWell),
+        SettingsRow(@"textformat", @"Text color", @"Notepad adjusts low-contrast text colors for readability.", self.customThemeTextWell),
+        transparencyRow,
+    ];
+}
+
 - (void)bindAutomaticUpdateChecksToUpdater:(SPUUpdater *)updater {
     (void)self.view;
     [self.automaticUpdateChecksSwitch bind:NSValueBinding toObject:updater
@@ -676,6 +777,9 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     NSInteger theme = [self.defaults integerForKey:NPThemeDefaultsKey];
     NSInteger themeIndex = theme >= NPThemeSystem && theme <= NPThemePaper ? theme : NPThemeSystem;
     [self.themePopup selectItemAtIndex:themeIndex];
+    self.customThemeBackgroundWell.color = NPCustomThemeBackgroundColor(self.defaults);
+    self.customThemeTextWell.color = NPCustomThemeTextColor(self.defaults);
+    [self displayCustomThemeTransparency:NPCustomThemeTransparency(self.defaults)];
 
     [self refreshFontPicker];
 
@@ -718,6 +822,10 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     self.reorderChecklistsSwitch.enabled = self.sortCompletedSwitch.enabled;
     BOOL showsTopBar = ![self.defaults boolForKey:NPShowTabsInSidebarDefaultsKey];
     for (NPSettingsToggle *control in self.topTabSwitches) control.enabled = showsTopBar;
+    BOOL enablesCustomTheme = [self.defaults boolForKey:NPCustomThemeEnabledDefaultsKey];
+    self.customThemeBackgroundWell.enabled = enablesCustomTheme;
+    self.customThemeTextWell.enabled = enablesCustomTheme;
+    self.customThemeTransparencySlider.enabled = enablesCustomTheme;
 }
 
 - (void)changeWrap:(NPSettingsToggle *)sender {
@@ -726,6 +834,30 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 
 - (void)changeTheme:(NSPopUpButton *)sender {
     [self.defaults setInteger:sender.indexOfSelectedItem forKey:NPThemeDefaultsKey];
+    self.settingsChanged();
+}
+
+- (void)changeCustomThemeColor:(NSColorWell *)sender {
+    NSColor *rgb = [sender.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (!rgb) return;
+    [self.defaults setObject:@[@(rgb.redComponent), @(rgb.greenComponent), @(rgb.blueComponent)]
+                      forKey:sender.identifier];
+    sender.color = sender == self.customThemeBackgroundWell ?
+        NPCustomThemeBackgroundColor(self.defaults) : NPCustomThemeTextColor(self.defaults);
+    self.settingsChanged();
+}
+
+- (void)displayCustomThemeTransparency:(CGFloat)value {
+    self.customThemeTransparencySlider.doubleValue = value;
+    self.customThemeTransparencyLabel.stringValue = value > 0 ?
+        [NSNumberFormatter localizedStringFromNumber:@(value) numberStyle:NSNumberFormatterPercentStyle] : @"Opaque";
+    self.customThemeTransparencySlider.accessibilityValueDescription = self.customThemeTransparencyLabel.stringValue;
+}
+
+- (void)changeCustomThemeTransparency:(NSSlider *)sender {
+    CGFloat value = ConstrainCustomThemeTransparency(sender.doubleValue);
+    [self.defaults setDouble:value forKey:NPCustomThemeTransparencyDefaultsKey];
+    [self displayCustomThemeTransparency:value];
     self.settingsChanged();
 }
 

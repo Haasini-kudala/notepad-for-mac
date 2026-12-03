@@ -45,9 +45,9 @@ static NSURL *WebURL(NSString *text) {
     return nil;
 }
 
-static void SetLinkPresentation(NSMutableDictionary *attributes, NSURL *url) {
+static void SetLinkPresentation(NSMutableDictionary *attributes, NSURL *url, NSColor *color) {
     attributes[NSLinkAttributeName] = url;
-    attributes[NSForegroundColorAttributeName] = NSColor.linkColor;
+    attributes[NSForegroundColorAttributeName] = color ?: NSColor.linkColor;
     attributes[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
 }
 
@@ -91,6 +91,9 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 @property (nonatomic) CGFloat listMarkerWidth;
 @property (nonatomic) CGFloat editorTextSize;
 @property (nonatomic, copy) NSString *preferredFontName;
+@property (nonatomic, strong) NSColor *themeTextColor;
+@property (nonatomic, copy) NSDictionary<NSAttributedStringKey, id> *standardSelectionAttributes;
+@property (nonatomic, copy) NSDictionary<NSAttributedStringKey, id> *standardLinkAttributes;
 @property (nonatomic) NPInlineStyle pairedTypingStyle;
 @property (nonatomic) NSUInteger pairedTypingCaret;
 @property (nonatomic) BOOL insertingPairedText;
@@ -123,6 +126,32 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     if (self.editorTextSize == newSize && (self.preferredFontName == fontName || [self.preferredFontName isEqualToString:fontName])) return;
     self.editorTextSize = newSize;
     self.preferredFontName = fontName;
+    [self restyleDocument];
+}
+
+- (void)configureThemeTextColor:(NSColor *)color {
+    if (self.themeTextColor == color || [self.themeTextColor isEqual:color]) return;
+    if (color) {
+        if (!self.themeTextColor) {
+            self.standardSelectionAttributes = self.selectedTextAttributes;
+            self.standardLinkAttributes = self.linkTextAttributes;
+        }
+        self.selectedTextAttributes = @{
+            NSBackgroundColorAttributeName: NSColor.selectedTextBackgroundColor,
+            NSForegroundColorAttributeName: NSColor.selectedTextColor,
+        };
+        self.linkTextAttributes = @{
+            NSForegroundColorAttributeName: color,
+            NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
+        };
+    } else {
+        self.selectedTextAttributes = self.standardSelectionAttributes;
+        self.linkTextAttributes = self.standardLinkAttributes;
+        self.standardSelectionAttributes = nil;
+        self.standardLinkAttributes = nil;
+    }
+    self.themeTextColor = color;
+    self.insertionPointColor = color ?: NSColor.textColor;
     [self restyleDocument];
 }
 
@@ -259,7 +288,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     }
     NSMutableDictionary<NSAttributedStringKey, id> *attributes = [@{
         NSFontAttributeName: NPEditorFont(enabledBlock, enabledInline, [self effectiveTextSize], self.preferredFontName),
-        NSForegroundColorAttributeName: NSColor.textColor,
+        NSForegroundColorAttributeName: self.themeTextColor ?: NSColor.textColor,
         NSParagraphStyleAttributeName: paragraph,
     } mutableCopy];
     if (block != NPBlockBody) attributes[NPBlockStyleAttribute] = @(block);
@@ -267,14 +296,15 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     if ((enabledInline & NPInlineStrike) || enabledBlock == NPBlockTaskChecked) attributes[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
     if (block == NPBlockCode && codeInfo.length) attributes[NPCodeInfoAttribute] = codeInfo;
     if (enabledBlock == NPBlockCode || (enabledInline & NPInlineCode)) {
-        attributes[NSBackgroundColorAttributeName] = [NSColor.textColor colorWithAlphaComponent:0.07];
+        attributes[NSBackgroundColorAttributeName] = [(self.themeTextColor ?: NSColor.textColor) colorWithAlphaComponent:0.07];
     }
     if (link.length) attributes[NPLinkDestinationAttribute] = link;
     if (self.markdownEnabled && link.length) {
         NSURL *url = [NSURL URLWithString:link];
         NSString *scheme = url.scheme.lowercaseString;
         BOOL web = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"];
-        SetLinkPresentation(attributes, (web && url.host.length) || [scheme isEqualToString:@"mailto"] ? url : nil);
+        SetLinkPresentation(attributes, (web && url.host.length) || [scheme isEqualToString:@"mailto"] ? url : nil,
+                            self.themeTextColor);
     }
     return attributes;
 }
@@ -293,7 +323,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
         if (pastedLink.length) {
             presentation[NPPastedLinkDestinationAttribute] = pastedLink;
             NSURL *url = self.clickablePastedURLs ? WebURL(pastedLink) : nil;
-            if (url) SetLinkPresentation(presentation, url);
+            if (url) SetLinkPresentation(presentation, url, self.themeTextColor);
         }
         if (IsList(block)) {
             NSUInteger level = NPListLevelAt(semantic, range.location);
@@ -998,7 +1028,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 }
 
 - (void)drawQuoteRuleFrom:(CGFloat)top to:(CGFloat)bottom origin:(NSPoint)origin {
-    [NSColor.tertiaryLabelColor setFill];
+    [(self.themeTextColor ?: NSColor.tertiaryLabelColor) setFill];
     NSRectFill(NSMakeRect(origin.x + 4, origin.y + top + 1, 2, MAX(1, bottom - top - 2)));
 }
 
@@ -1021,7 +1051,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
         [self drawTaskBox:box checked:style == NPBlockTaskChecked];
         if (self.checklistReorderingEnabled) {
             NSRect handle = TaskHandleRect(box);
-            [NSColor.secondaryLabelColor setFill];
+            [(self.themeTextColor ?: NSColor.secondaryLabelColor) setFill];
             for (NSInteger row = -1; row <= 1; row++) {
                 NSRect dot = NSMakeRect(NSMidX(handle) - 3, NSMidY(handle) + row * 3 - 1, 2, 2);
                 [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
@@ -1051,7 +1081,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     }
     NSDictionary *attributes = @{
         NSFontAttributeName: NPEditorFont(NPBlockBody, 0, [self effectiveTextSize], self.preferredFontName),
-        NSForegroundColorAttributeName: NSColor.textColor,
+        NSForegroundColorAttributeName: self.themeTextColor ?: NSColor.textColor,
     };
     NSSize size = [marker sizeWithAttributes:attributes];
     CGFloat right = [self listMarkerRightAtPosition:position origin:origin];
@@ -1078,7 +1108,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 
 - (void)drawTaskBox:(NSRect)box checked:(BOOL)checked {
     NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(box, 0.6, 0.6) xRadius:2.5 yRadius:2.5];
-    NSColor *color = checked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
+    NSColor *color = self.themeTextColor ?: (checked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor);
     [color setStroke];
     outline.lineWidth = 1.2;
     [outline stroke];
