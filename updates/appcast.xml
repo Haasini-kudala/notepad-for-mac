@@ -3,12 +3,12 @@
     <channel>
         <title>Notepad</title>
         <item>
-            <title>1.7.1</title>
-            <pubDate>Thu, 03 Dec 2026 12:00:20 -0500</pubDate>
-            <sparkle:version>10</sparkle:version>
-            <sparkle:shortVersionString>1.7.1</sparkle:shortVersionString>
+            <title>1.7.2</title>
+            <pubDate>Thu, 03 Dec 2026 12:34:27 -0500</pubDate>
+            <sparkle:version>11</sparkle:version>
+            <sparkle:shortVersionString>1.7.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/kudala-bharani/notepad-for-mac/releases/download/v1.7.1-preview/Notepad-1.7.1.dmg" length="3048910" type="application/octet-stream" sparkle:edSignature="CtelLaQg7GIeFv5YKFTHDwJOxCJSzoJpzWd+AkcGM/4AYs3w6wpkaWSjmsN/Ld78eRSEAhd6lxB9XPcRlG/CBA=="/>
+            <enclosure url="https://github.com/kudala-bharani/notepad-for-mac/releases/download/v1.7.2-preview/Notepad-1.7.2.dmg" length="3056050" type="application/octet-stream" sparkle:edSignature="m75F2PpTnFFS1/IJZUqFov6/inMuJ1saN7A/rrU8UVsOzLjrnWPqquNl8U2N7FnNt9/RgPUb9W9p7MgoW2utBA=="/>
         </item>
     </channel>
 </rss>
