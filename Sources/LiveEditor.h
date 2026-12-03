@@ -10,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)configureMarkdownEnabled:(BOOL)markdownEnabled checkboxesEnabled:(BOOL)checkboxesEnabled
                sortCompletedTasks:(BOOL)sortCompletedTasks;
 - (void)configureClickablePastedURLs:(BOOL)enabled;
+- (void)configureSpellChecking:(BOOL)enabled;
 - (void)configureChecklistReordering:(BOOL)enabled;
 - (void)loadDocument:(NSAttributedString *)document trailingBlock:(NPBlockStyle)trailingBlock
           listLevel:(NSUInteger)listLevel;
