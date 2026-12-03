@@ -51,6 +51,17 @@ static void SetLinkPresentation(NSMutableDictionary *attributes, NSURL *url) {
     attributes[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
 }
 
+static void RemoveSpellingToggles(NSMenu *menu) {
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.action == @selector(toggleContinuousSpellChecking:) ||
+            item.action == @selector(toggleAutomaticSpellingCorrection:)) {
+            [menu removeItem:item];
+        } else if (item.submenu) {
+            RemoveSpellingToggles(item.submenu);
+        }
+    }
+}
+
 static void SetBlock(NSMutableAttributedString *text, NPBlockStyle style) {
     NSRange range = NSMakeRange(0, text.length);
     if (style != NPBlockCode) [text removeAttribute:NPCodeInfoAttribute range:range];
@@ -141,6 +152,30 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     if (self.clickablePastedURLs == enabled) return;
     self.clickablePastedURLs = enabled;
     [self restyleDocument];
+}
+
+- (void)configureSpellChecking:(BOOL)enabled {
+    self.automaticSpellingCorrectionEnabled = NO;
+    if (self.continuousSpellCheckingEnabled == enabled) return;
+    self.continuousSpellCheckingEnabled = enabled;
+    if (enabled) {
+        [self checkOpenNoteSpelling];
+    } else if (self.string.length) {
+        [self.layoutManager removeTemporaryAttribute:NSSpellingStateAttributeName
+                                   forCharacterRange:NSMakeRange(0, self.string.length)];
+    }
+}
+
+- (void)checkOpenNoteSpelling {
+    if (!self.window || !self.continuousSpellCheckingEnabled || !self.string.length) return;
+    // Explicitly check the loaded text. Native continuous checking handles subsequent edits.
+    [self checkTextInRange:NSMakeRange(0, self.string.length) types:NSTextCheckingTypeSpelling options:@{}];
+}
+
+- (void)setSpellingState:(NSInteger)value range:(NSRange)range {
+    // A result already in flight can arrive after Settings turns continuous checking off.
+    if (!self.continuousSpellCheckingEnabled) value &= ~NSSpellingStateSpellingFlag;
+    [super setSpellingState:value range:range];
 }
 
 - (void)configureChecklistReordering:(BOOL)enabled {
@@ -1266,6 +1301,14 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
     if (!self.window && self.draggedTaskLocation) [self clearTaskDrag];
+    [self checkOpenNoteSpelling];
+}
+
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    NSMenu *menu = [super menuForEvent:event];
+    // Notepad's setting applies to every tab. Keep native suggestions and explicit corrections.
+    RemoveSpellingToggles(menu);
+    return menu;
 }
 
 - (void)mouseDown:(NSEvent *)event {

@@ -372,20 +372,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
                   sortCompletedTasks:self.sortsCompletedTasks];
     [editor configureChecklistReordering:self.reordersChecklistItems];
     [editor configureClickablePastedURLs:self.clickablePastedURLs];
-}
-
-- (void)configureSpellChecking:(NSTextView *)text {
-    BOOL enabled = self.spellCheckingEnabled;
-    text.automaticSpellingCorrectionEnabled = NO;
-    text.continuousSpellCheckingEnabled = enabled;
-    if (enabled) {
-        [text checkTextInDocument:nil];
-        return;
-    }
-    if (text.string.length) {
-        [text.layoutManager removeTemporaryAttribute:NSSpellingStateAttributeName
-                                   forCharacterRange:NSMakeRange(0, text.string.length)];
-    }
+    [editor configureSpellChecking:self.spellCheckingEnabled];
 }
 
 - (void)applySettings {
@@ -397,7 +384,6 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     for (NSScrollView *scroll in self.editors.allValues) {
         NPLiveEditor *editor = (NPLiveEditor *)scroll.documentView;
         [self configureEditorFeatures:editor];
-        [self configureSpellChecking:editor];
     }
     [self updateFormattingMenus];
     if (self.showsTabsInSidebar != wasSidebar || self.dragToReorderTabs != wasReorderingEnabled) [self rebuildTabs];
@@ -681,8 +667,6 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     text.automaticDashSubstitutionEnabled = NO;
     text.automaticTextReplacementEnabled = NO;
     text.automaticLinkDetectionEnabled = NO;
-    text.automaticSpellingCorrectionEnabled = NO;
-    text.continuousSpellCheckingEnabled = NO;
     text.grammarCheckingEnabled = NO;
     text.smartInsertDeleteEnabled = NO;
     [text configureTextSize:self.editorTextSize fontName:NPPreferredEditorFontName(NSUserDefaults.standardUserDefaults)];
@@ -717,7 +701,6 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [text setSelectedRange:note.selection];
     [text refreshTypingAttributes];
     [text scrollRangeToVisible:note.selection];
-    [self configureSpellChecking:text];
     text.delegate = self;
     self.editors[note.identifier] = scroll;
     return scroll;

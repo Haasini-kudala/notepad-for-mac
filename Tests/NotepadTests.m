@@ -67,6 +67,21 @@ static void Expect(BOOL condition, NSString *message) {
 }
 @end
 
+@interface SpellCheckingTestEditor : NPLiveEditor
+@property (nonatomic) NSUInteger spellingChecks;
+@property (nonatomic) NSRange checkedRange;
+@property (nonatomic) NSTextCheckingTypes checkingTypes;
+@end
+
+@implementation SpellCheckingTestEditor
+- (void)checkTextInRange:(NSRange)range types:(NSTextCheckingTypes)types
+                 options:(NSDictionary<NSTextCheckingOptionKey, id> *)options {
+    self.spellingChecks++;
+    self.checkedRange = range;
+    self.checkingTypes = types;
+}
+@end
+
 @interface EditorDelegate : NSObject <NSTextViewDelegate>
 @property (nonatomic, strong) NSUndoManager *manager;
 @end
@@ -129,6 +144,61 @@ static void Type(NPLiveEditor *editor, NSString *text) {
             [editor insertText:character replacementRange:NSMakeRange(NSNotFound, 0)];
         });
     }];
+}
+
+static void TestSpellCheckingLifecycle(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 240)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    SpellCheckingTestEditor *editor = [[SpellCheckingTestEditor alloc] initWithFrame:window.contentView.bounds];
+    (void)editor.layoutManager;
+    [editor configureSpellChecking:NO];
+    [window.contentView addSubview:editor];
+    NSString *sample = @"First is definately. Next is recieve.";
+    Load(editor, sample, NPBlockBody, 0);
+    NSRange selectedWord = [sample rangeOfString:@"definately"];
+    [editor setSelectedRange:selectedWord];
+
+    Expect(!editor.continuousSpellCheckingEnabled && editor.spellingChecks == 0,
+           @"An existing note stays unchecked while spell checking is off.");
+    [editor configureSpellChecking:YES];
+    Expect(editor.continuousSpellCheckingEnabled && !editor.automaticSpellingCorrectionEnabled &&
+           editor.spellingChecks == 1 && NSEqualRanges(editor.checkedRange, NSMakeRange(0, sample.length)) &&
+           editor.checkingTypes == NSTextCheckingTypeSpelling,
+           @"Enabling spell checking checks the full existing note for spelling only.");
+    Expect([editor.string isEqualToString:sample] && NSEqualRanges(editor.selectedRange, selectedWord),
+           @"Enabling spelling leaves the note text and selection as typed.");
+    [editor configureSpellChecking:YES];
+    Expect(editor.spellingChecks == 1, @"Applying unchanged settings does not recheck the note.");
+
+    [editor removeFromSuperview];
+    [editor configureMarkdownEnabled:YES checkboxesEnabled:NO sortCompletedTasks:NO];
+    [window.contentView addSubview:editor];
+    Expect(editor.spellingChecks == 2 && editor.checkingTypes == NSTextCheckingTypeSpelling &&
+           NSEqualRanges(editor.checkedRange, NSMakeRange(0, sample.length)),
+           @"Returning to an existing tab checks its spelling with Markdown enabled.");
+    [editor setSpellingState:NSSpellingStateSpellingFlag range:selectedWord];
+    NSNumber *spellingState = [editor.layoutManager temporaryAttribute:NSSpellingStateAttributeName
+                                                     atCharacterIndex:selectedWord.location effectiveRange:NULL];
+    Expect(spellingState.integerValue & NSSpellingStateSpellingFlag,
+           @"A spelling result marks the word while checking is enabled.");
+    [editor configureSpellChecking:NO];
+    spellingState = [editor.layoutManager temporaryAttribute:NSSpellingStateAttributeName
+                                             atCharacterIndex:selectedWord.location effectiveRange:NULL];
+    Expect(!editor.continuousSpellCheckingEnabled && !editor.automaticSpellingCorrectionEnabled &&
+           !(spellingState.integerValue & NSSpellingStateSpellingFlag),
+           @"Turning spelling off clears the spelling indicators.");
+    [editor setSpellingState:NSSpellingStateSpellingFlag range:selectedWord];
+    spellingState = [editor.layoutManager temporaryAttribute:NSSpellingStateAttributeName
+                                             atCharacterIndex:selectedWord.location effectiveRange:NULL];
+    Expect(!(spellingState.integerValue & NSSpellingStateSpellingFlag),
+           @"A late spelling result cannot mark a word after checking is disabled.");
+    [editor removeFromSuperview];
+    [window.contentView addSubview:editor];
+    Expect(editor.spellingChecks == 2, @"Reopening a tab skips the check when the preference is off.");
+    [window close];
+    puts("PASS spell checking lifecycle");
 }
 
 static void TestOptionalEditorFeatures(NPLiveEditor *editor) {
@@ -1158,6 +1228,7 @@ int main(void) {
         [window makeFirstResponder:editor];
 
         TestSettingsDefaults();
+        TestSpellCheckingLifecycle();
         TestChecklistDragSetting();
         TestTabSidebarSettings();
         TestTabStripLayout();
