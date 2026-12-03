@@ -550,6 +550,10 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self application:NSApp openFiles:paths];
     }
     [self.updaterController startUpdater];
+    SPUUpdater *updater = self.updaterController.updater;
+    if (updater.canCheckForUpdates && updater.automaticallyChecksForUpdates && !updater.sessionInProgress) {
+        [updater checkForUpdatesInBackground];
+    }
 }
 
 - (BOOL)supportsGentleScheduledUpdateReminders {
