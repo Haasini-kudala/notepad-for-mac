@@ -498,7 +498,13 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     [strip addSubview:add];
 
     NSBox *separator = [[NSBox alloc] initWithFrame:NSZeroRect];
-    separator.boxType = NSBoxSeparator;
+    separator.boxType = NSBoxCustom;
+    separator.borderWidth = 0;
+    separator.fillColor = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        NSString *match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        CGFloat shade = [match isEqualToString:NSAppearanceNameDarkAqua] ? 0.20 : 0.91;
+        return [NSColor colorWithSRGBRed:shade green:shade blue:shade alpha:1];
+    }];
     separator.translatesAutoresizingMaskIntoConstraints = NO;
     self.tabSeparator = separator;
     self.tabStripHeight = [strip.heightAnchor constraintEqualToConstant:40];
