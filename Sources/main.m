@@ -490,7 +490,8 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     self.tabDocument = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 0, 32)];
     self.tabScroller.documentView = self.tabDocument;
     self.tabWidth = [self.tabScroller.widthAnchor constraintEqualToConstant:0];
-    self.tabWidth.priority = NSLayoutPriorityDefaultHigh;
+    // Keep the tab strip scrollable when the tabs are wider than the window.
+    self.tabWidth.priority = NSLayoutPriorityWindowSizeStayPut - 1;
 
     NSButton *add = IconButton(@"plus", @"New Tab (⌘T)", self, @selector(newTab:));
     add.translatesAutoresizingMaskIntoConstraints = NO;
