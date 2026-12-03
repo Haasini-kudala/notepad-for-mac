@@ -35,32 +35,161 @@ static void FillView(NSView *view, NSView *container) {
     ]];
 }
 
-static NSView *SettingsRow(NSString *title, NSView *control) {
+static NSColor *SettingsColor(uint32_t light, uint32_t dark) {
+    return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        NSString *match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        uint32_t rgb = [match isEqualToString:NSAppearanceNameDarkAqua] ? dark : light;
+        return [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
+                                   green:((rgb >> 8) & 255) / 255.0
+                                    blue:(rgb & 255) / 255.0 alpha:1];
+    }];
+}
+
+static NSColor *SettingsCanvasColor(void) {
+    return SettingsColor(0xFFFFFF, 0x1C1C1C);
+}
+
+static NSColor *SettingsInkColor(void) {
+    return SettingsColor(0x171717, 0xEDEDED);
+}
+
+static NSColor *SettingsMutedColor(void) {
+    return SettingsColor(0x6F6F6F, 0x949494);
+}
+
+static NSColor *SettingsDividerColor(void) {
+    return SettingsColor(0xE8E8E8, 0x333333);
+}
+
+static NSBox *SettingsSurface(NSColor *color, CGFloat radius) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    box.boxType = NSBoxCustom;
+    box.borderWidth = 0;
+    box.contentViewMargins = NSZeroSize;
+    box.fillColor = color;
+    box.cornerRadius = radius;
+    return box;
+}
+
+static NSImageView *SettingsSymbol(NSString *name, CGFloat size) {
+    NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    NSImageSymbolConfiguration *configuration = [NSImageSymbolConfiguration configurationWithPointSize:size
+                                                                                                 weight:NSFontWeightMedium];
+    NSImageView *icon = [NSImageView imageViewWithImage:[image imageWithSymbolConfiguration:configuration]];
+    icon.contentTintColor = SettingsMutedColor();
+    icon.accessibilityElement = NO;
+    return icon;
+}
+
+static NSView *SettingsSymbolTile(NSString *name) {
+    NSBox *tile = SettingsSurface(SettingsColor(0xEFEFEF, 0x2D2D2D), 7);
+    NSImageView *icon = SettingsSymbol(name, 12);
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    [tile.contentView addSubview:icon];
+    [NSLayoutConstraint activateConstraints:@[
+        [tile.widthAnchor constraintEqualToConstant:26],
+        [tile.heightAnchor constraintEqualToConstant:26],
+        [icon.centerXAnchor constraintEqualToAnchor:tile.contentView.centerXAnchor],
+        [icon.centerYAnchor constraintEqualToAnchor:tile.contentView.centerYAnchor],
+    ]];
+    return tile;
+}
+
+@interface NPSettingsToggle : NSButton
+@end
+
+@implementation NPSettingsToggle
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        [self setButtonType:NSButtonTypePushOnPushOff];
+        self.bordered = NO;
+        self.title = @"";
+        self.focusRingType = NSFocusRingTypeExterior;
+    }
+    return self;
+}
+
+- (NSSize)intrinsicContentSize { return NSMakeSize(30, 26); }
+
+- (void)setState:(NSControlStateValue)state {
+    BOOL changed = state != self.state;
+    [super setState:state];
+    [self setNeedsDisplay:YES];
+    if (changed) NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+}
+
+- (NSRect)trackRect {
+    return NSMakeRect(NSMidX(self.bounds) - 15, NSMidY(self.bounds) - 9, 30, 18);
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSRect track = [self trackRect];
+    BOOL on = self.state == NSControlStateValueOn;
+    CGFloat opacity = self.enabled ? 1 : 0.5;
+    NSColor *fill = on ? SettingsInkColor() : SettingsColor(0xD4D4D4, 0x525252);
+    [[fill colorWithAlphaComponent:opacity] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:track xRadius:9 yRadius:9] fill];
+
+    CGFloat edge = on ? NSMaxX(track) - 16 : NSMinX(track) + 2;
+    [[SettingsCanvasColor() colorWithAlphaComponent:opacity] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(edge, NSMinY(track) + 2, 14, 14)] fill];
+}
+
+- (void)drawFocusRingMask {
+    [[NSBezierPath bezierPathWithRoundedRect:[self trackRect] xRadius:9 yRadius:9] fill];
+}
+
+- (NSRect)focusRingMaskBounds { return [self trackRect]; }
+- (NSString *)accessibilityRole { return NSAccessibilityCheckBoxRole; }
+- (NSString *)accessibilitySubrole { return NSAccessibilitySwitchSubrole; }
+- (id)accessibilityValue { return @(self.state == NSControlStateValueOn); }
+@end
+
+static NSView *SettingsRow(NSString *symbol, NSString *title, NSString *detail, NSView *control) {
     NSTextField *label = [NSTextField wrappingLabelWithString:title];
+    label.font = [NSFont systemFontOfSize:13];
+    label.textColor = SettingsInkColor();
     label.accessibilityElement = NO;
-    [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSTextField *description = [NSTextField wrappingLabelWithString:detail];
+    description.font = [NSFont systemFontOfSize:11.5];
+    description.textColor = SettingsMutedColor();
+    description.accessibilityElement = NO;
+
+    NSStackView *labels = [NSStackView stackViewWithViews:@[label, description]];
+    labels.orientation = NSUserInterfaceLayoutOrientationVertical;
+    labels.alignment = NSLayoutAttributeLeading;
+    labels.spacing = 2;
+    for (NSView *text in labels.arrangedSubviews) {
+        [text setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                      forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [text.widthAnchor constraintEqualToAnchor:labels.widthAnchor].active = YES;
+    }
     [control setContentCompressionResistancePriority:NSLayoutPriorityRequired
                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [control setContentHuggingPriority:NSLayoutPriorityDefaultHigh
+                        forOrientation:NSLayoutConstraintOrientationHorizontal];
     control.accessibilityLabel = title;
+    control.accessibilityHelp = detail;
+    if ([control isKindOfClass:NSControl.class]) ((NSControl *)control).controlSize = NSControlSizeSmall;
 
-    NSStackView *row = [NSStackView stackViewWithViews:@[label, control]];
+    NSStackView *row = [NSStackView stackViewWithViews:@[SettingsSymbolTile(symbol), labels, control]];
     row.alignment = NSLayoutAttributeCenterY;
     row.distribution = NSStackViewDistributionFill;
     row.edgeInsets = NSEdgeInsetsMake(10, 14, 10, 14);
     row.spacing = 12;
+    [row.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
     return row;
 }
 
-static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
+static NSView *SettingsGroup(NSString *title, NSString *symbol, NSArray<NSView *> *rows) {
     NSStackView *stack = [NSStackView stackViewWithViews:@[]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.distribution = NSStackViewDistributionFill;
     stack.spacing = 0;
     for (NSView *row in rows) {
         if (stack.arrangedSubviews.count) {
-            NSBox *line = [[NSBox alloc] initWithFrame:NSZeroRect];
-            line.boxType = NSBoxSeparator;
+            NSBox *line = SettingsSurface(SettingsDividerColor(), 0);
             [stack addArrangedSubview:line];
             [line.heightAnchor constraintEqualToConstant:1].active = YES;
         }
@@ -70,17 +199,53 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
         [view.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
     }
 
-    NSBox *group = [[NSBox alloc] initWithFrame:NSZeroRect];
-    group.boxType = NSBoxCustom;
-    group.cornerRadius = 9;
-    group.fillColor = NSColor.controlBackgroundColor;
-    group.borderColor = NSColor.separatorColor;
-    group.contentViewMargins = NSZeroSize;
+    NSBox *group = SettingsSurface(SettingsCanvasColor(), 12);
+    group.borderWidth = 1;
+    group.borderColor = SettingsDividerColor();
     NSView *content = group.contentView;
     FillView(content, group);
     [content addSubview:stack];
     FillView(stack, content);
-    return group;
+
+    NSTextField *heading = [NSTextField labelWithString:title.uppercaseString];
+    heading.attributedStringValue = [[NSAttributedString alloc] initWithString:title.uppercaseString attributes:@{
+        NSFontAttributeName: [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName: SettingsColor(0x636363, 0x9E9E9E),
+        NSKernAttributeName: @0.5,
+    }];
+    heading.accessibilityLabel = title;
+    NSImageView *icon = SettingsSymbol(symbol, 10.5);
+    icon.contentTintColor = SettingsColor(0x636363, 0x9E9E9E);
+    NSStackView *caption = [NSStackView stackViewWithViews:@[icon, heading]];
+    caption.alignment = NSLayoutAttributeCenterY;
+    caption.edgeInsets = NSEdgeInsetsMake(0, 2, 0, 0);
+    caption.spacing = 6;
+    NSStackView *section = [NSStackView stackViewWithViews:@[caption, group]];
+    section.orientation = NSUserInterfaceLayoutOrientationVertical;
+    section.alignment = NSLayoutAttributeLeading;
+    section.spacing = 8;
+    [group.widthAnchor constraintEqualToAnchor:section.widthAnchor].active = YES;
+    return section;
+}
+
+@interface NPSettingsCategoryRow : NSTableRowView
+@end
+
+@implementation NPSettingsCategoryRow
+- (void)drawSelectionInRect:(NSRect)dirtyRect {
+    NSRect selection = NSInsetRect(self.bounds, 8, 0);
+    [SettingsCanvasColor() setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:selection xRadius:8 yRadius:8] fill];
+}
+
+- (NSBackgroundStyle)interiorBackgroundStyle { return NSBackgroundStyleNormal; }
+@end
+
+static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
+    NSColor *color = selected ? SettingsInkColor() : SettingsMutedColor();
+    cell.textField.font = [NSFont systemFontOfSize:13 weight:selected ? NSFontWeightMedium : NSFontWeightRegular];
+    cell.textField.textColor = color;
+    cell.imageView.contentTintColor = color;
 }
 
 @interface NPSettingsDocumentView : NSView
@@ -95,11 +260,11 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *symbol;
 @property (nonatomic, strong) NSScrollView *view;
-+ (instancetype)sectionWithTitle:(NSString *)title symbol:(NSString *)symbol rows:(NSArray<NSView *> *)rows;
++ (instancetype)sectionWithTitle:(NSString *)title symbol:(NSString *)symbol groups:(NSArray<NSView *> *)groups;
 @end
 
 @implementation NPSettingsSection
-+ (instancetype)sectionWithTitle:(NSString *)title symbol:(NSString *)symbol rows:(NSArray<NSView *> *)rows {
++ (instancetype)sectionWithTitle:(NSString *)title symbol:(NSString *)symbol groups:(NSArray<NSView *> *)groups {
     NPSettingsSection *section = [[self alloc] init];
     section.title = title;
     section.symbol = symbol;
@@ -107,34 +272,42 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
     section.view.hasVerticalScroller = YES;
     section.view.scrollerStyle = NSScrollerStyleOverlay;
     section.view.autohidesScrollers = YES;
-    section.view.backgroundColor = NSColor.windowBackgroundColor;
+    section.view.backgroundColor = SettingsCanvasColor();
 
     NSView *document = [[NPSettingsDocumentView alloc] initWithFrame:NSZeroRect];
     document.translatesAutoresizingMaskIntoConstraints = NO;
     section.view.documentView = document;
 
     NSTextField *heading = [NSTextField labelWithString:title];
-    heading.font = [NSFont systemFontOfSize:22 weight:NSFontWeightSemibold];
-    NSBox *group = SettingsGroup(rows);
-    NSStackView *body = [NSStackView stackViewWithViews:@[heading, group]];
+    heading.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
+    heading.textColor = SettingsInkColor();
+    NSImageView *headerIcon = SettingsSymbol(symbol, 15);
+    headerIcon.contentTintColor = SettingsInkColor();
+    NSStackView *header = [NSStackView stackViewWithViews:@[headerIcon, heading]];
+    header.alignment = NSLayoutAttributeCenterY;
+    header.spacing = 10;
+    NSStackView *body = [NSStackView stackViewWithViews:[@[header] arrayByAddingObjectsFromArray:groups]];
     body.orientation = NSUserInterfaceLayoutOrientationVertical;
     body.alignment = NSLayoutAttributeLeading;
     body.distribution = NSStackViewDistributionFill;
-    body.spacing = 16;
+    body.spacing = 22;
+    [body setCustomSpacing:18 afterView:header];
     [document addSubview:body];
 
-    NSLayoutConstraint *preferredWidth = [body.widthAnchor constraintEqualToAnchor:document.widthAnchor constant:-40];
+    NSLayoutConstraint *preferredWidth = [body.widthAnchor constraintEqualToAnchor:document.widthAnchor constant:-48];
     // Keep the Settings column centered in the viewport without resizing the window to fit it.
     preferredWidth.priority = NSLayoutPriorityWindowSizeStayPut - 1;
     [NSLayoutConstraint activateConstraints:@[
         [document.widthAnchor constraintEqualToAnchor:section.view.contentView.widthAnchor],
         [body.centerXAnchor constraintEqualToAnchor:document.centerXAnchor],
-        [body.topAnchor constraintEqualToAnchor:document.topAnchor constant:22],
-        [body.bottomAnchor constraintEqualToAnchor:document.bottomAnchor constant:-22],
-        [body.widthAnchor constraintLessThanOrEqualToConstant:560],
+        [body.topAnchor constraintEqualToAnchor:document.topAnchor constant:18],
+        [body.bottomAnchor constraintEqualToAnchor:document.bottomAnchor constant:-24],
+        [body.widthAnchor constraintLessThanOrEqualToConstant:552],
         preferredWidth,
-        [group.widthAnchor constraintEqualToAnchor:body.widthAnchor],
     ]];
+    for (NSView *group in groups) {
+        [group.widthAnchor constraintEqualToAnchor:body.widthAnchor].active = YES;
+    }
     return section;
 }
 @end
@@ -143,10 +316,10 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
 @property (nonatomic, strong) NSUserDefaults *defaults;
 @property (nonatomic, copy) void (^settingsChanged)(void);
 @property (nonatomic, copy) void (^wordWrapChanged)(BOOL);
-@property (nonatomic, strong) NSArray<NSSwitch *> *featureSwitches;
-@property (nonatomic, strong) NSSwitch *sortCompletedSwitch;
-@property (nonatomic, strong) NSSwitch *wrapSwitch;
-@property (nonatomic, strong) NSSwitch *automaticUpdateChecksSwitch;
+@property (nonatomic, strong) NSArray<NPSettingsToggle *> *featureSwitches;
+@property (nonatomic, strong) NPSettingsToggle *sortCompletedSwitch;
+@property (nonatomic, strong) NPSettingsToggle *wrapSwitch;
+@property (nonatomic, strong) NPSettingsToggle *automaticUpdateChecksSwitch;
 @property (nonatomic, strong) NSPopUpButton *themePopup;
 @property (nonatomic, strong) NSPopUpButton *fontPopup;
 @property (nonatomic, strong) NSTextField *textSizeLabel;
@@ -187,11 +360,7 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
     self.categoryPicker.action = @selector(selectCategory:);
     self.categoryPicker.hidden = YES;
 
-    NSBox *background = [[NSBox alloc] initWithFrame:NSZeroRect];
-    background.boxType = NSBoxCustom;
-    background.borderWidth = 0;
-    background.fillColor = NSColor.windowBackgroundColor;
-    background.contentViewMargins = NSZeroSize;
+    NSBox *background = SettingsSurface(SettingsCanvasColor(), 0);
     NSView *root = background.contentView;
     self.detailHost = [[NSView alloc] initWithFrame:NSZeroRect];
     for (NSView *view in @[self.sidebar, self.categoryPicker, self.detailHost]) {
@@ -210,7 +379,7 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
         [self.sidebar.topAnchor constraintEqualToAnchor:root.topAnchor],
         [self.sidebar.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [self.sidebar.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [self.sidebar.widthAnchor constraintEqualToConstant:150],
+        [self.sidebar.widthAnchor constraintEqualToConstant:196],
         [self.categoryPicker.topAnchor constraintEqualToAnchor:root.topAnchor constant:12],
         [self.categoryPicker.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20],
         [self.categoryPicker.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20],
@@ -225,7 +394,7 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
 
 - (void)viewWillLayout {
     [super viewWillLayout];
-    BOOL compact = NSWidth(self.view.bounds) < 480;
+    BOOL compact = NSWidth(self.view.bounds) < 528;
     if (compact == self.compact) return;
     NSWindow *window = self.view.window;
     BOOL categoryHasFocus = window.firstResponder == self.categoryList || window.firstResponder == self.categoryPicker;
@@ -243,26 +412,25 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
 }
 
 - (NSView *)buildSidebar {
-    NSBox *background = [[NSBox alloc] initWithFrame:NSZeroRect];
-    background.boxType = NSBoxCustom;
-    background.borderWidth = 0;
-    background.fillColor = NSColor.underPageBackgroundColor;
-    background.contentViewMargins = NSZeroSize;
+    NSBox *background = SettingsSurface(SettingsColor(0xF4F4F4, 0x232323), 0);
     NSView *sidebar = background.contentView;
 
     NSTextField *title = [NSTextField labelWithString:@"Settings"];
     title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    title.textColor = SettingsInkColor();
     title.translatesAutoresizingMaskIntoConstraints = NO;
     [sidebar addSubview:title];
 
     self.categoryList = [[NSTableView alloc] initWithFrame:NSZeroRect];
     self.categoryList.identifier = @"NotepadSettingsCategories";
     self.categoryList.accessibilityLabel = @"Settings categories";
-    self.categoryList.style = NSTableViewStyleInset;
+    self.categoryList.style = NSTableViewStylePlain;
+    self.categoryList.selectionHighlightStyle = NSTableViewSelectionHighlightStyleRegular;
     self.categoryList.headerView = nil;
     self.categoryList.backgroundColor = NSColor.clearColor;
     self.categoryList.allowsEmptySelection = NO;
-    self.categoryList.rowHeight = 31;
+    self.categoryList.rowHeight = 30;
+    self.categoryList.intercellSpacing = NSMakeSize(0, 2);
     self.categoryList.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
     [self.categoryList addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"Category"]];
     self.categoryList.dataSource = self;
@@ -277,14 +445,13 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
     scroll.documentView = self.categoryList;
     [sidebar addSubview:scroll];
 
-    NSBox *divider = [[NSBox alloc] initWithFrame:NSZeroRect];
-    divider.boxType = NSBoxSeparator;
+    NSBox *divider = SettingsSurface(SettingsDividerColor(), 0);
     divider.translatesAutoresizingMaskIntoConstraints = NO;
     [sidebar addSubview:divider];
     [NSLayoutConstraint activateConstraints:@[
-        [title.topAnchor constraintEqualToAnchor:sidebar.topAnchor constant:16],
-        [title.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:15],
-        [scroll.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:8],
+        [title.topAnchor constraintEqualToAnchor:sidebar.topAnchor constant:20],
+        [title.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:18],
+        [scroll.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:12],
         [scroll.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:divider.leadingAnchor],
         [scroll.bottomAnchor constraintEqualToAnchor:sidebar.bottomAnchor],
@@ -300,19 +467,22 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
     return (NSInteger)self.sections.count;
 }
 
+- (NSTableRowView *)tableView:(NSTableView *)tableView rowViewForRow:(NSInteger)row {
+    return [[NPSettingsCategoryRow alloc] initWithFrame:NSZeroRect];
+}
+
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
     NPSettingsSection *section = self.sections[row];
     NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
-    NSImageView *icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:section.symbol
-                                                                   accessibilityDescription:nil]];
-    icon.contentTintColor = NSColor.secondaryLabelColor;
-    icon.accessibilityElement = NO;
+    NSImageView *icon = SettingsSymbol(section.symbol, 12);
     NSTextField *label = [NSTextField labelWithString:section.title];
     cell.textField = label;
+    cell.imageView = icon;
+    StyleSettingsCategory(cell, tableView.selectedRow == row);
     NSStackView *items = [NSStackView stackViewWithViews:@[icon, label]];
     items.alignment = NSLayoutAttributeCenterY;
-    items.spacing = 7;
-    items.edgeInsets = NSEdgeInsetsMake(0, 3, 0, 4);
+    items.spacing = 9;
+    items.edgeInsets = NSEdgeInsetsMake(0, 18, 0, 18);
     [cell addSubview:items];
     FillView(items, cell);
     [icon.widthAnchor constraintEqualToConstant:16].active = YES;
@@ -321,6 +491,10 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
 
 - (void)tableViewSelectionDidChange:(NSNotification *)notification {
     NSInteger index = self.categoryList.selectedRow;
+    for (NSInteger row = 0; row < self.categoryList.numberOfRows; row++) {
+        NSTableCellView *cell = [self.categoryList viewAtColumn:0 row:row makeIfNecessary:NO];
+        if (cell) StyleSettingsCategory(cell, row == index);
+    }
     if (index >= 0) [self showSectionAtIndex:index];
 }
 
@@ -340,8 +514,8 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
     FillView(section, self.detailHost);
 }
 
-- (NSSwitch *)switchWithKey:(NSString *)key {
-    NSSwitch *control = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+- (NPSettingsToggle *)switchWithKey:(NSString *)key {
+    NPSettingsToggle *control = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     control.target = self;
     control.action = @selector(changeFeature:);
     control.identifier = key;
@@ -349,37 +523,49 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
 }
 
 - (NSArray<NPSettingsSection *> *)buildSections {
-    NSSwitch *markdown = [self switchWithKey:NPMarkdownDefaultsKey];
-    NSSwitch *checkboxes = [self switchWithKey:NPCheckboxesDefaultsKey];
+    NPSettingsToggle *markdown = [self switchWithKey:NPMarkdownDefaultsKey];
+    NPSettingsToggle *checkboxes = [self switchWithKey:NPCheckboxesDefaultsKey];
     self.sortCompletedSwitch = [self switchWithKey:NPSortCompletedDefaultsKey];
     self.sortCompletedSwitch.toolTip = @"Turn on Checkboxes to use this setting.";
-    self.wrapSwitch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    self.wrapSwitch = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     self.wrapSwitch.target = self;
     self.wrapSwitch.action = @selector(changeWrap:);
-    NSSwitch *spellCheck = [self switchWithKey:NPSpellCheckDefaultsKey];
-    NSSwitch *restore = [self switchWithKey:NPRestoreTabsDefaultsKey];
+    NPSettingsToggle *spellCheck = [self switchWithKey:NPSpellCheckDefaultsKey];
+    NPSettingsToggle *restore = [self switchWithKey:NPRestoreTabsDefaultsKey];
     restore.toolTip = @"Saved drafts can still be recovered from the File menu.";
-    NSSwitch *showTabs = [self switchWithKey:NPAlwaysShowTabsDefaultsKey];
+    NPSettingsToggle *showTabs = [self switchWithKey:NPAlwaysShowTabsDefaultsKey];
     showTabs.toolTip = @"The tab bar still appears when more than one tab is open.";
     self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, spellCheck, restore, showTabs];
-    self.automaticUpdateChecksSwitch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    self.automaticUpdateChecksSwitch = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     self.automaticUpdateChecksSwitch.identifier = @"NotepadAutomaticUpdates";
 
     return @[
-        [NPSettingsSection sectionWithTitle:@"Editing" symbol:@"square.and.pencil" rows:@[
-            SettingsRow(@"Markdown formatting", markdown),
-            SettingsRow(@"Checkboxes", checkboxes),
-            SettingsRow(@"Move completed checkboxes to the bottom", self.sortCompletedSwitch),
-            SettingsRow(@"Wrap long lines", self.wrapSwitch),
-            SettingsRow(@"Check spelling as you type", spellCheck),
+        [NPSettingsSection sectionWithTitle:@"Editing" symbol:@"square.and.pencil" groups:@[
+            SettingsGroup(@"Writing", @"text.alignleft", @[
+                SettingsRow(@"text.alignleft", @"Markdown formatting", @"Use headings, emphasis, and lists in your notes.", markdown),
+                SettingsRow(@"arrow.turn.down.left", @"Wrap long lines", @"Read long lines without scrolling sideways.", self.wrapSwitch),
+                SettingsRow(@"text.badge.checkmark", @"Check spelling as you type", @"Show spelling hints and keep your words as typed.", spellCheck),
+            ]),
+            SettingsGroup(@"Checklists", @"checkmark.square", @[
+                SettingsRow(@"checkmark.square", @"Checkboxes", @"Turn checklist markers into clickable tasks.", checkboxes),
+                SettingsRow(@"arrow.down.to.line", @"Move completed checkboxes to the bottom",
+                            @"Move an item below unfinished tasks when you check it.", self.sortCompletedSwitch),
+            ]),
         ]],
-        [NPSettingsSection sectionWithTitle:@"Tabs & Drafts" symbol:@"square.on.square" rows:@[
-            SettingsRow(@"Restore tabs and drafts on launch", restore),
-            SettingsRow(@"Always show the tab bar", showTabs),
+        [NPSettingsSection sectionWithTitle:@"Tabs & Drafts" symbol:@"square.on.square" groups:@[
+            SettingsGroup(@"Window & startup", @"rectangle.on.rectangle", @[
+                SettingsRow(@"rectangle.topthird.inset.filled", @"Always show the tab bar", @"Keep the tab bar visible with a single note.", showTabs),
+                SettingsRow(@"arrow.counterclockwise", @"Restore tabs and drafts on launch", @"You can also restore saved drafts from the File menu.", restore),
+            ]),
         ]],
-        [NPSettingsSection sectionWithTitle:@"Appearance" symbol:@"textformat" rows:[self appearanceRows]],
-        [NPSettingsSection sectionWithTitle:@"Updates" symbol:@"arrow.down.circle" rows:@[
-            SettingsRow(@"Automatically check for updates", self.automaticUpdateChecksSwitch),
+        [NPSettingsSection sectionWithTitle:@"Appearance" symbol:@"circle.lefthalf.filled" groups:@[
+            SettingsGroup(@"Window & editor", @"textformat", [self appearanceRows]),
+        ]],
+        [NPSettingsSection sectionWithTitle:@"Updates" symbol:@"arrow.down.circle" groups:@[
+            SettingsGroup(@"Update checks", @"arrow.clockwise", @[
+                SettingsRow(@"arrow.clockwise", @"Automatically check for updates",
+                            @"Look for new versions when Notepad opens and while it runs.", self.automaticUpdateChecksSwitch),
+            ]),
         ]],
     ];
 }
@@ -402,6 +588,7 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
     self.textSizeLabel = [NSTextField labelWithString:@""];
     self.textSizeLabel.alignment = NSTextAlignmentRight;
     self.textSizeStepper = [[NSStepper alloc] initWithFrame:NSZeroRect];
+    self.textSizeStepper.controlSize = NSControlSizeSmall;
     self.textSizeStepper.minValue = NPConstrainEditorTextSize(1);
     self.textSizeStepper.maxValue = NPConstrainEditorTextSize(100);
     self.textSizeStepper.increment = 1;
@@ -417,9 +604,9 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
     [self.textSizeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:42].active = YES;
 
     return @[
-        SettingsRow(@"Theme", self.themePopup),
-        SettingsRow(@"Font", self.fontPopup),
-        SettingsRow(@"Text size", textSize),
+        SettingsRow(@"circle.lefthalf.filled", @"Theme", @"Choose a window and editor appearance.", self.themePopup),
+        SettingsRow(@"textformat", @"Font", @"Choose the typeface for your notes.", self.fontPopup),
+        SettingsRow(@"textformat.size", @"Text size", @"Set the size of text in the editor.", textSize),
     ];
 }
 
@@ -437,7 +624,7 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
 
 - (void)refreshWithWordWrap:(BOOL)wordWrap {
     (void)self.view;
-    for (NSSwitch *control in self.featureSwitches) {
+    for (NPSettingsToggle *control in self.featureSwitches) {
         control.state = [self.defaults boolForKey:control.identifier] ? NSControlStateValueOn : NSControlStateValueOff;
     }
     self.sortCompletedSwitch.enabled = [self.defaults boolForKey:NPCheckboxesDefaultsKey];
@@ -462,13 +649,13 @@ static NSBox *SettingsGroup(NSArray<NSView *> *rows) {
         [NSNumberFormatter localizedStringFromNumber:@(size) numberStyle:NSNumberFormatterDecimalStyle]];
 }
 
-- (void)changeFeature:(NSSwitch *)sender {
+- (void)changeFeature:(NPSettingsToggle *)sender {
     [self.defaults setBool:sender.state == NSControlStateValueOn forKey:sender.identifier];
     self.sortCompletedSwitch.enabled = [self.defaults boolForKey:NPCheckboxesDefaultsKey];
     self.settingsChanged();
 }
 
-- (void)changeWrap:(NSSwitch *)sender {
+- (void)changeWrap:(NPSettingsToggle *)sender {
     self.wordWrapChanged(sender.state == NSControlStateValueOn);
 }
 
