@@ -287,6 +287,12 @@ static void TestCheckboxes(NPLiveEditor *editor) {
     puts("PASS checkboxes and undo");
 }
 
+static NSEvent *EditorPointerEvent(NPLiveEditor *editor, NSEventType type, NSPoint point) {
+    return [NSEvent mouseEventWithType:type location:[editor convertPoint:point toView:nil] modifierFlags:0
+                            timestamp:0 windowNumber:editor.window.windowNumber context:nil
+                          eventNumber:0 clickCount:type == NSEventTypeLeftMouseDown ? 1 : 0 pressure:0];
+}
+
 static void TestCheckboxCursors(CheckboxCursorTestEditor *editor) {
     [editor configureMarkdownEnabled:NO checkboxesEnabled:YES sortCompletedTasks:NO];
     Load(editor, @"Buy milk", NPBlockTaskUnchecked, 0);
@@ -300,20 +306,36 @@ static void TestCheckboxCursors(CheckboxCursorTestEditor *editor) {
     Expect(![editor checkboxHitRectContainsPoint:NSMakePoint(NSMaxX(box) + 24, NSMidY(box))],
            @"Text to the right of a checkbox keeps the text insertion cursor.");
 
-    Select(editor, 0);
-    Perform(editor, ^{ [editor toggleTaskAtSelection]; });
+    NSCursor *originalCursor = NSCursor.currentCursor;
+    NSPoint unchecked = NSMakePoint(NSMidX(box), NSMidY(box));
+    [NSCursor.IBeamCursor set];
+    [editor mouseMoved:EditorPointerEvent(editor, NSEventTypeMouseMoved, unchecked)];
+    Expect(NSCursor.currentCursor == NSCursor.arrowCursor, @"Moving over an unchecked box sets the arrow cursor.");
+    [editor mouseMoved:EditorPointerEvent(editor, NSEventTypeMouseMoved, NSMakePoint(NSMaxX(box) + 24, NSMidY(box)))];
+    Expect(NSCursor.currentCursor == NSCursor.IBeamCursor, @"Moving from a checkbox to its text restores the insertion cursor.");
+    Perform(editor, ^{ [editor mouseDown:EditorPointerEvent(editor, NSEventTypeLeftMouseDown, unchecked)]; });
+    Expect(BlockAt(editor.textStorage, 0) == NPBlockTaskChecked, @"Clicking the hovered checkbox checks it.");
     [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
     rects = [editor checkboxCursorRects];
     Expect(rects.count == 1, @"A checked checkbox still exposes a clickable area.");
     box = rects.firstObject.rectValue;
     Expect([editor checkboxHitRectContainsPoint:NSMakePoint(NSMidX(box), NSMidY(box))],
            @"The center of a checked box is treated as the checkbox.");
+    [NSCursor.IBeamCursor set];
+    [editor mouseMoved:EditorPointerEvent(editor, NSEventTypeMouseMoved, NSMakePoint(NSMidX(box), NSMidY(box)))];
+    Expect(NSCursor.currentCursor == NSCursor.arrowCursor, @"Moving over a checked box sets the arrow cursor.");
+    [editor mouseMoved:EditorPointerEvent(editor, NSEventTypeMouseMoved, NSMakePoint(NSMaxX(box) + 24, NSMidY(box)))];
+    Expect(NSCursor.currentCursor == NSCursor.IBeamCursor, @"Leaving a checked box restores the insertion cursor.");
 
     CGFloat boxWidth = NSWidth(box);
     [editor configureTextSize:22 fontName:@""];
     rects = [editor checkboxCursorRects];
     Expect(rects.count == 1 && NSWidth(rects.firstObject.rectValue) > boxWidth,
            @"Cursor rectangles follow checkbox size changes.");
+    box = rects.firstObject.rectValue;
+    [NSCursor.IBeamCursor set];
+    [editor mouseMoved:EditorPointerEvent(editor, NSEventTypeMouseMoved, NSMakePoint(NSMidX(box), NSMidY(box)))];
+    Expect(NSCursor.currentCursor == NSCursor.arrowCursor, @"Mouse motion follows checkbox size changes.");
     [editor configureTextSize:14 fontName:@""];
 
     Load(editor, @"Buy milk\n", NPBlockTaskUnchecked, 0);
@@ -322,11 +344,8 @@ static void TestCheckboxCursors(CheckboxCursorTestEditor *editor) {
     NSRect trailingBox = rects.lastObject.rectValue;
     NSPoint trailingPoint = NSMakePoint(NSMidX(trailingBox), NSMidY(trailingBox));
     Expect([editor checkboxHitRectContainsPoint:trailingPoint], @"Hover finds the trailing checkbox.");
-    __block BOOL toggled = NO;
-    Perform(editor, ^{
-        toggled = [editor toggleTaskAtPoint:trailingPoint origin:editor.textContainerOrigin];
-    });
-    Expect(toggled && TrailingBlock(editor) == NPBlockTaskChecked, @"Clicking the trailing box toggles it.");
+    Perform(editor, ^{ [editor mouseDown:EditorPointerEvent(editor, NSEventTypeLeftMouseDown, trailingPoint)]; });
+    Expect(TrailingBlock(editor) == NPBlockTaskChecked, @"Clicking the trailing box toggles it.");
 
     NSMutableString *note = [NSMutableString string];
     for (NSUInteger i = 0; i < 1000; i++) [note appendString:@"A line of plain text\n"];
@@ -346,7 +365,53 @@ static void TestCheckboxCursors(CheckboxCursorTestEditor *editor) {
     [editor configureMarkdownEnabled:NO checkboxesEnabled:NO sortCompletedTasks:NO];
     Load(editor, @"Buy milk", NPBlockTaskUnchecked, 0);
     Expect([editor checkboxCursorRects].count == 0, @"Disabled checkboxes do not expose a cursor rectangle.");
+    [originalCursor set];
     puts("PASS checkbox cursors");
+}
+
+static void TestScrolledCheckboxCursor(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 300)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:window.contentView.bounds];
+    scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [window.contentView addSubview:scroll];
+    CheckboxCursorTestEditor *editor = [[CheckboxCursorTestEditor alloc] initWithFrame:NSMakeRect(0, 0, 640, 1200)];
+    (void)editor.layoutManager;
+    editor.autoresizingMask = NSViewWidthSizable;
+    editor.textContainer.widthTracksTextView = YES;
+    editor.textContainerInset = NSMakeSize(17, 14);
+    scroll.documentView = editor;
+    [editor configureMarkdownEnabled:NO checkboxesEnabled:YES sortCompletedTasks:NO];
+
+    NSString *paragraph = @"A line of text\n";
+    NSString *leading = [@"" stringByPaddingToLength:40 * paragraph.length withString:paragraph startingAtIndex:0];
+    NSString *task = @"Buy milk";
+    NSMutableAttributedString *note = [[NSMutableAttributedString alloc] initWithString:[leading stringByAppendingString:task]];
+    [note addAttribute:NPBlockStyleAttribute value:@(NPBlockTaskUnchecked) range:NSMakeRange(leading.length, task.length)];
+    [editor loadDocument:note trailingBlock:NPBlockTaskUnchecked listLevel:0];
+    [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
+    Expect([editor checkboxCursorRects].count == 0, @"An offscreen checkbox has no cursor rectangle.");
+
+    [window setContentSize:NSMakeSize(420, 240)];
+    NSUInteger glyph = [editor.layoutManager glyphIndexForCharacterAtIndex:leading.length];
+    NSRect line = [editor.layoutManager lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+    [scroll.contentView scrollToPoint:NSMakePoint(0, NSMinY(line))];
+    [scroll reflectScrolledClipView:scroll.contentView];
+    NSArray<NSValue *> *rects = [editor checkboxCursorRects];
+    Expect(rects.count == 1, @"Scrolling a resized editor exposes the checkbox cursor rectangle.");
+    NSRect box = rects.firstObject.rectValue;
+    NSPoint point = NSMakePoint(NSMidX(box), NSMidY(box));
+    NSCursor *originalCursor = NSCursor.currentCursor;
+    [NSCursor.IBeamCursor set];
+    [editor mouseMoved:EditorPointerEvent(editor, NSEventTypeMouseMoved, point)];
+    Expect(NSCursor.currentCursor == NSCursor.arrowCursor, @"Hovering a checkbox after scroll and resize sets the arrow cursor.");
+    Expect([editor checkboxHitRectContainsPoint:point], @"The visible box is clickable after scroll and resize.");
+    [editor mouseDown:EditorPointerEvent(editor, NSEventTypeLeftMouseDown, point)];
+    Expect(BlockAt(editor.textStorage, leading.length) == NPBlockTaskChecked, @"Clicking the scrolled checkbox checks it.");
+    [originalCursor set];
+    [window close];
 }
 
 static void TestNewCheckboxSorting(NPLiveEditor *editor) {
@@ -724,6 +789,7 @@ int main(void) {
         TestCheckboxes(editor);
         TestNewCheckboxSorting(editor);
         TestCheckboxCursors(editor);
+        TestScrolledCheckboxCursor();
         TestMarkdownAndSnapshots();
         TestSessionRoundTrip();
         printf("PASS %lu assertions\n", (unsigned long)assertionCount);
