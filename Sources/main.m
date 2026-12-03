@@ -107,6 +107,7 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic) BOOL sortsCompletedTasks;
 @property (nonatomic) BOOL restoresTabs;
 @property (nonatomic) BOOL alwaysShowsTabs;
+@property (nonatomic) BOOL dragToReorderTabs;
 @property (nonatomic) BOOL spellCheckingEnabled;
 @property (nonatomic) BOOL clickablePastedURLs;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NPTab *> *tabViews;
@@ -340,6 +341,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     self.sortsCompletedTasks = [defaults boolForKey:NPSortCompletedDefaultsKey];
     self.restoresTabs = [defaults boolForKey:NPRestoreTabsDefaultsKey];
     self.alwaysShowsTabs = [defaults boolForKey:NPAlwaysShowTabsDefaultsKey];
+    self.dragToReorderTabs = [defaults boolForKey:NPDragToReorderTabsDefaultsKey];
     self.spellCheckingEnabled = [defaults boolForKey:NPSpellCheckDefaultsKey];
     self.clickablePastedURLs = [defaults boolForKey:NPClickablePastedURLsDefaultsKey];
 }
@@ -380,6 +382,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 }
 
 - (void)applySettings {
+    BOOL wasReorderingEnabled = self.dragToReorderTabs;
     [self readSettings];
     [self applyTheme];
     [self applyEditorTypography];
@@ -390,6 +393,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     }
     [self updateFormattingMenus];
     [self updateTabBarVisibility];
+    if (self.dragToReorderTabs != wasReorderingEnabled) [self rebuildTabs];
 }
 
 - (NSColor *)editorBackground {
@@ -460,6 +464,10 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     NSView *root = self.window.contentView;
     NSButton *add = IconButton(@"plus", @"New Tab (⌘T)", self, @selector(newTab:));
     NPTabStrip *strip = [[NPTabStrip alloc] initWithNewTabButton:add];
+    __weak NPApp *app = self;
+    strip.reorderTab = ^(NSView *tab, NSUInteger insertionIndex) {
+        [app moveNoteTab:(NPTab *)tab toInsertionIndex:insertionIndex];
+    };
     strip.translatesAutoresizingMaskIntoConstraints = NO;
     self.tabStrip = strip;
     NSBox *background = [[NSBox alloc] initWithFrame:NSZeroRect];
@@ -698,6 +706,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 
 - (void)rebuildTabs {
     // Keep editor views intact so tab switching preserves each tab’s undo stack.
+    [self.tabStrip cancelTabDrag];
     NSView *document = self.tabStrip.tabDocument;
     for (NSView *view in document.subviews) [view removeFromSuperview];
     [self.tabViews removeAllObjects];
@@ -706,6 +715,9 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         tab.identifier = note.identifier;
         [tab displayNote:note selected:note == self.visibleNote];
         [document addSubview:tab];
+        if (self.dragToReorderTabs && self.session.notes.count > 1) {
+            [self.tabStrip enableDraggingForTabButton:tab.selectButton];
+        }
         self.tabViews[note.identifier] = tab;
     }
     if (self.settingsTab) {
@@ -745,6 +757,14 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         if ([note.identifier isEqualToString:identifier]) return note;
     }
     return nil;
+}
+
+- (void)moveNoteTab:(NPTab *)tab toInsertionIndex:(NSUInteger)index {
+    NPNote *note = [self noteForTabButton:tab.selectButton];
+    if (!note || !self.dragToReorderTabs || ![self.session moveNote:note toInsertionIndex:index]) return;
+    [self rebuildTabs];
+    self.needsSave = YES;
+    [self saveSessionShowingError:NO];
 }
 
 - (void)tabClicked:(NSButton *)button {

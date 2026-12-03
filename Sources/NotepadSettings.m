@@ -9,6 +9,7 @@ NSString *const NPCheckboxesDefaultsKey = @"NotepadCheckboxes";
 NSString *const NPSortCompletedDefaultsKey = @"NotepadSortCompleted";
 NSString *const NPRestoreTabsDefaultsKey = @"NotepadRestoreTabs";
 NSString *const NPAlwaysShowTabsDefaultsKey = @"NotepadAlwaysShowTabs";
+NSString *const NPDragToReorderTabsDefaultsKey = @"NotepadDragToReorderTabs";
 NSString *const NPSpellCheckDefaultsKey = @"NotepadSpellCheck";
 NSString *const NPClickablePastedURLsDefaultsKey = @"NotepadClickablePastedURLs";
 
@@ -41,6 +42,7 @@ void NPRegisterSettingsDefaults(NSUserDefaults *defaults) {
         NPSortCompletedDefaultsKey: @NO,
         NPRestoreTabsDefaultsKey: @NO,
         NPAlwaysShowTabsDefaultsKey: @NO,
+        NPDragToReorderTabsDefaultsKey: @NO,
         NPSpellCheckDefaultsKey: @NO,
         NPClickablePastedURLsDefaultsKey: @NO,
     }];
@@ -557,8 +559,9 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     NPSettingsToggle *restore = [self switchWithKey:NPRestoreTabsDefaultsKey];
     restore.toolTip = @"Saved drafts can still be recovered from the File menu.";
     NPSettingsToggle *showTabs = [self switchWithKey:NPAlwaysShowTabsDefaultsKey];
+    NPSettingsToggle *reorderTabs = [self switchWithKey:NPDragToReorderTabsDefaultsKey];
     showTabs.toolTip = @"The tab bar still appears when more than one tab is open.";
-    self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, spellCheck, pastedURLs, restore, showTabs];
+    self.featureSwitches = @[markdown, checkboxes, self.sortCompletedSwitch, spellCheck, pastedURLs, restore, showTabs, reorderTabs];
     self.automaticUpdateChecksSwitch = [[NPSettingsToggle alloc] initWithFrame:NSZeroRect];
     self.automaticUpdateChecksSwitch.identifier = @"NotepadAutomaticUpdates";
 
@@ -579,6 +582,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
         [NPSettingsSection sectionWithTitle:@"Tabs & Drafts" symbol:@"square.on.square" groups:@[
             SettingsGroup(@"Window & startup", @"rectangle.on.rectangle", @[
                 SettingsRow(@"rectangle.topthird.inset.filled", @"Always show the tab bar", @"Keep the tab bar visible with a single note.", showTabs),
+                SettingsRow(@"arrow.left.arrow.right", @"Drag to reorder tabs", @"Drag a note tab by its title to change its position.", reorderTabs),
                 SettingsRow(@"arrow.counterclockwise", @"Restore tabs and drafts on launch", @"You can also restore saved drafts from the File menu.", restore),
             ]),
         ]],

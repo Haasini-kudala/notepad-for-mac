@@ -33,6 +33,10 @@ static void Expect(BOOL condition, NSString *message) {
 @property (nonatomic, readonly) NSPopUpButton *fontPopup;
 @end
 
+@interface NPTabStrip (TabReorderingTests)
+- (NSUInteger)insertionIndexAtPoint:(NSPoint)point;
+@end
+
 @interface CheckboxCursorTestEditor : NPLiveEditor
 @property (nonatomic) NSUInteger paragraphReads;
 @property (nonatomic, strong) NSMutableArray<NSValue *> *capturedArrowRects;
@@ -647,6 +651,7 @@ static void TestSettingsDefaults(void) {
     Expect(![defaults boolForKey:NPMarkdownDefaultsKey] && ![defaults boolForKey:NPCheckboxesDefaultsKey] &&
            ![defaults boolForKey:NPSortCompletedDefaultsKey] && ![defaults boolForKey:NPRestoreTabsDefaultsKey] &&
            ![defaults boolForKey:NPAlwaysShowTabsDefaultsKey] && ![defaults boolForKey:NPSpellCheckDefaultsKey] &&
+           [[defaults objectForKey:NPDragToReorderTabsDefaultsKey] isEqual:@NO] &&
            [[defaults objectForKey:NPClickablePastedURLsDefaultsKey] isEqual:@NO],
            @"Feature settings default to off.");
     Expect([defaults integerForKey:NPThemeDefaultsKey] == NPThemeSystem &&
@@ -788,6 +793,46 @@ static BOOL TabIsVisible(NSView *tab, NSScrollView *scroller) {
            NSMaxX(tab.frame) <= NSMaxX(visible) + 0.5;
 }
 
+static void TestTabOrderRoundTrip(void) {
+    NPSession *session = [[NPSession alloc] init];
+    NPNote *first = [[NPNote alloc] init];
+    first.text = @"First draft";
+    first.selection = NSMakeRange(3, 2);
+    first.formatting = @{@"inlines": @[@[@0, @5, @(NPInlineBold)]]};
+    NPNote *second = [[NPNote alloc] init];
+    second.text = @"Second draft";
+    NPNote *third = [[NPNote alloc] init];
+    third.text = @"Third draft";
+    NSArray<NPNote *> *originalOrder = @[first, second, third];
+    [session.notes addObjectsFromArray:originalOrder];
+    session.selectedID = first.identifier;
+
+    Expect(![session moveNote:first toInsertionIndex:0] && ![session moveNote:first toInsertionIndex:1] &&
+           ![session moveNote:first toInsertionIndex:NSNotFound] &&
+           ![session moveNote:[[NPNote alloc] init] toInsertionIndex:0] &&
+           [session.notes isEqualToArray:originalOrder],
+           @"Dropping beside the same tab, outside the bar, or without an open note leaves the order unchanged.");
+    Expect([session moveNote:first toInsertionIndex:3] && [session.notes isEqualToArray:@[second, third, first]],
+           @"Dragging to the end moves the same note object past the last tab.");
+    Expect([session moveNote:third toInsertionIndex:0] && [session.notes isEqualToArray:@[third, second, first]],
+           @"Dragging left can insert the same note before the first tab.");
+    Expect([session.selectedID isEqualToString:first.identifier] && NSEqualRanges(first.selection, NSMakeRange(3, 2)),
+           @"Moving tabs preserves the selected draft and its text selection.");
+
+    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSURL *url = [[NSURL fileURLWithPath:directory isDirectory:YES] URLByAppendingPathComponent:@"session.json"];
+    NSError *error = nil;
+    Expect([session writeToURL:url error:&error], [NSString stringWithFormat:@"The reordered draft session can be written (%@).", error]);
+    NPSession *loaded = [NPSession loadFromURL:url error:&error];
+    [NSFileManager.defaultManager removeItemAtPath:directory error:NULL];
+    Expect([[loaded.notes valueForKey:@"identifier"] isEqualToArray:@[third.identifier, second.identifier, first.identifier]] &&
+           [loaded.selectedID isEqualToString:first.identifier], @"Reopening restores the tab order and selection.");
+    NPNote *restored = loaded.notes.lastObject;
+    Expect([restored.text isEqualToString:first.text] && [restored.formatting isEqual:first.formatting] &&
+           NSEqualRanges(restored.selection, first.selection), @"A moved draft keeps its text, formatting, and selection after reopening.");
+    puts("PASS tab order restore");
+}
+
 static void TestTabStripLayout(void) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 680, 240)
                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
@@ -823,6 +868,20 @@ static void TestTabStripLayout(void) {
     [window.contentView layoutSubtreeIfNeeded];
     Expect(NSWidth(first.frame) > compact, @"Widening the window gives tabs more space.");
 
+    NSView *last = document.subviews.lastObject;
+    NSRect firstFrame = first.frame;
+    NSRect lastFrame = last.frame;
+    CGFloat tabCenterY = NSMidY(firstFrame);
+    NSPoint atStart = [strip convertPoint:NSMakePoint(NSMinX(firstFrame) + 1, tabCenterY) fromView:document];
+    NSPoint afterFirst = [strip convertPoint:NSMakePoint(NSMaxX(firstFrame) - 1, tabCenterY) fromView:document];
+    NSPoint atEnd = [strip convertPoint:NSMakePoint(NSMaxX(lastFrame) - 1, tabCenterY) fromView:document];
+    Expect([strip insertionIndexAtPoint:atStart] == 0 && [strip insertionIndexAtPoint:afterFirst] == 1 &&
+           [strip insertionIndexAtPoint:atEnd] == 5, @"The drag destination follows tab midpoints and supports both ends.");
+    NSPoint atAdd = [strip convertPoint:NSMakePoint(NSMidX(add.bounds), NSMidY(add.bounds)) fromView:add];
+    Expect([strip insertionIndexAtPoint:atAdd] == NSNotFound &&
+           [strip insertionIndexAtPoint:NSMakePoint(atStart.x, NSMaxY(strip.bounds) + 1)] == NSNotFound,
+           @"The new-tab button and points outside the bar are not reorder targets.");
+
     scroller.scrollerStyle = NSScrollerStyleLegacy;
     for (NSUInteger i = 5; i < 12; i++) [document addSubview:[NSView new]];
     NSView *settings = [NSView new];
@@ -836,6 +895,12 @@ static void TestTabStripLayout(void) {
     Expect(NSHeight(scroller.documentVisibleRect) >= NSHeight(settings.frame) &&
            NSContainsRect(strip.bounds, scroller.frame),
            @"A visible scrollbar has its own space below the tab controls.");
+    NSPoint atSettings = [strip convertPoint:NSMakePoint(NSMidX(settings.frame), NSMidY(settings.frame)) fromView:document];
+    Expect(NSMinX(scroller.documentVisibleRect) > 0 && [strip insertionIndexAtPoint:atSettings] == 12,
+           @"The scrolled drag destination uses document coordinates and clamps Settings to the end of the notes.");
+    NSScroller *scrollbar = scroller.horizontalScroller;
+    NSPoint atScrollbar = [strip convertPoint:NSMakePoint(NSMidX(scrollbar.bounds), NSMidY(scrollbar.bounds)) fromView:scrollbar];
+    Expect([strip insertionIndexAtPoint:atScrollbar] == NSNotFound, @"The horizontal scrollbar is not a reorder target.");
     Expect(NSWidth(add.frame) > 0 && NSMinX(add.frame) >= NSMaxX(scroller.frame) &&
            NSMaxX(add.frame) <= NSWidth(strip.bounds), @"The new-tab button stays reachable beside the scroller.");
     [strip updateLayoutWithSettingsTab:settings selectedTab:first];
@@ -878,6 +943,7 @@ int main(void) {
 
         TestSettingsDefaults();
         TestTabStripLayout();
+        TestTabOrderRoundTrip();
         TestOptionalEditorFeatures(editor);
         TestPastedURLs(editor);
         TestEditorFontChoice(editor);
