@@ -53,6 +53,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 @property (nonatomic) NPInlineStyle pairedTypingStyle;
 @property (nonatomic) NSUInteger pairedTypingCaret;
 @property (nonatomic) BOOL insertingPairedText;
+@property (nonatomic) BOOL showingCheckboxCursor;
 @end
 
 @implementation NPLiveEditor
@@ -1039,13 +1040,26 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     if (!trailing.length) [self addTaskCursorRectForParagraph:trailing origin:origin visibleRect:visible];
 }
 
+- (BOOL)setCheckboxCursorAtPoint:(NSPoint)point {
+    self.showingCheckboxCursor = self.checkboxesEnabled && [self checkboxHitRectContainsPoint:point];
+    if (self.showingCheckboxCursor) [NSCursor.arrowCursor set];
+    return self.showingCheckboxCursor;
+}
+
 - (void)cursorUpdate:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    if ([self checkboxHitRectContainsPoint:point]) {
-        [NSCursor.arrowCursor set];
-        return;
+    if (![self setCheckboxCursorAtPoint:point]) [super cursorUpdate:event];
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    BOOL wasOverCheckbox = self.showingCheckboxCursor;
+    [super mouseMoved:event];
+    // Cursor-update events can skip transitions inside the text view's tracking area.
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    if (![self setCheckboxCursorAtPoint:point] && wasOverCheckbox &&
+        NSCursor.currentCursor == NSCursor.arrowCursor && NSPointInRect(point, self.visibleRect)) {
+        [NSCursor.IBeamCursor set];
     }
-    [super cursorUpdate:event];
 }
 
 - (void)setFrameSize:(NSSize)newSize {
