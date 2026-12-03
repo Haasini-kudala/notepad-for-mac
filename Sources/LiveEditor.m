@@ -96,7 +96,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     if (presentationChanged) {
         self.pairedTypingStyle = 0;
         [self restyleDocument];
-        [self.window invalidateCursorRectsForView:self];
+        if (!self.checkboxesEnabled) [self.window invalidateCursorRectsForView:self];
     }
 }
 
@@ -119,6 +119,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     [storage endEditing];
     [self refreshTypingAttributes];
     [self setNeedsDisplay:YES];
+    if (self.checkboxesEnabled) [self.window invalidateCursorRectsForView:self];
 }
 
 - (CGFloat)listMarkerGap {
@@ -969,6 +970,90 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     [tick stroke];
 }
 
+- (NSRect)taskHitBoxForParagraph:(NSRange)paragraph origin:(NSPoint)origin {
+    if (!IsTask([self blockForParagraph:paragraph])) return NSZeroRect;
+    NSLayoutManager *layout = self.layoutManager;
+    NSRect line;
+    if (paragraph.length) {
+        NSUInteger glyph = [layout glyphIndexForCharacterAtIndex:paragraph.location];
+        line = [layout lineFragmentUsedRectForGlyphAtIndex:glyph effectiveRange:NULL];
+    } else {
+        // An offscreen trailing box shouldn't force layout to the end of the note.
+        if (layout.firstUnlaidCharacterIndex < paragraph.location) return NSZeroRect;
+        line = [self trailingListLine];
+    }
+    return NSInsetRect([self taskBoxInLine:line atPosition:paragraph.location origin:origin], -2, -2);
+}
+
+- (NSRange)taskParagraphAtPoint:(NSPoint)point origin:(NSPoint)origin {
+    NSRange noTask = NSMakeRange(NSNotFound, 0);
+    NSLayoutManager *layout = self.layoutManager;
+    NSTextContainer *container = self.textContainer;
+    if (!self.checkboxesEnabled || !layout || !container) return noTask;
+
+    NSString *text = self.string;
+    NSPoint containerPoint = NSMakePoint(point.x - origin.x, point.y - origin.y);
+    NSUInteger glyph = text.length ? [layout glyphIndexForPoint:containerPoint inTextContainer:container] : NSNotFound;
+    if (IsTask(self.trailingBlock)) {
+        NSRange last = ParagraphAt(text, text.length);
+        if (!last.length && NSPointInRect(point, [self taskHitBoxForParagraph:last origin:origin])) return last;
+    }
+
+    if (glyph == NSNotFound || ![layout isValidGlyphIndex:glyph]) return noTask;
+    NSRange paragraph = ParagraphAt(text, [layout characterIndexForGlyphAtIndex:glyph]);
+    if (paragraph.length && NSPointInRect(point, [self taskHitBoxForParagraph:paragraph origin:origin])) return paragraph;
+    return noTask;
+}
+
+- (BOOL)checkboxHitRectContainsPoint:(NSPoint)point {
+    return [self taskParagraphAtPoint:point origin:self.textContainerOrigin].location != NSNotFound;
+}
+
+- (void)addTaskCursorRectForParagraph:(NSRange)paragraph origin:(NSPoint)origin visibleRect:(NSRect)visible {
+    NSRect box = NSIntersectionRect(visible, [self taskHitBoxForParagraph:paragraph origin:origin]);
+    if (!NSIsEmptyRect(box)) [self addCursorRect:box cursor:NSCursor.arrowCursor];
+}
+
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    NSLayoutManager *layout = self.layoutManager;
+    NSTextContainer *container = self.textContainer;
+    NSRect visible = self.visibleRect;
+    if (!self.checkboxesEnabled || !layout || !container || NSIsEmptyRect(visible)) return;
+
+    NSPoint origin = self.textContainerOrigin;
+    NSString *text = self.string;
+    // Markers sit beside the text, so use the full line width for the visible vertical band.
+    NSRect band = NSMakeRect(0, NSMinY(visible) - origin.y - 2, NSWidth(self.bounds), NSHeight(visible) + 4);
+    NSRange glyphs = [layout glyphRangeForBoundingRect:band inTextContainer:container];
+    if (glyphs.length) {
+        NSRange characters = [layout characterRangeForGlyphRange:glyphs actualGlyphRange:NULL];
+        NSUInteger position = ParagraphAt(text, characters.location).location;
+        while (position < text.length && position < NSMaxRange(characters)) {
+            NSRange paragraph = ParagraphAt(text, position);
+            [self addTaskCursorRectForParagraph:paragraph origin:origin visibleRect:visible];
+            position = NSMaxRange(paragraph);
+        }
+    }
+    NSRange trailing = ParagraphAt(text, text.length);
+    if (!trailing.length) [self addTaskCursorRectForParagraph:trailing origin:origin visibleRect:visible];
+}
+
+- (void)cursorUpdate:(NSEvent *)event {
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    if ([self checkboxHitRectContainsPoint:point]) {
+        [NSCursor.arrowCursor set];
+        return;
+    }
+    [super cursorUpdate:event];
+}
+
+- (void)setFrameSize:(NSSize)newSize {
+    BOOL sizeChanged = !NSEqualSizes(self.frame.size, newSize);
+    [super setFrameSize:newSize];
+    if (sizeChanged && self.checkboxesEnabled) [self.window invalidateCursorRectsForView:self];
+}
+
 - (void)mouseDown:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     NSPoint origin = self.textContainerOrigin;
@@ -977,23 +1062,8 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 }
 
 - (BOOL)toggleTaskAtPoint:(NSPoint)point origin:(NSPoint)origin {
-    NSLayoutManager *layout = self.layoutManager;
-    [layout ensureLayoutForTextContainer:self.textContainer];
-    NSRange last = ParagraphAt(self.string, self.string.length);
-    if (!last.length && IsTask(self.trailingBlock) &&
-        NSPointInRect(point, NSInsetRect([self taskBoxInLine:[self trailingListLine] atPosition:self.string.length origin:origin], -2, -2))) {
-        [self toggleTaskInParagraph:last];
-        return YES;
-    }
-
-    NSPoint containerPoint = NSMakePoint(point.x - origin.x, point.y - origin.y);
-    NSUInteger glyph = [layout glyphIndexForPoint:containerPoint inTextContainer:self.textContainer fractionOfDistanceThroughGlyph:NULL];
-    if (glyph >= layout.numberOfGlyphs) return NO;
-    NSRange paragraph = ParagraphAt(self.string, [layout characterIndexForGlyphAtIndex:glyph]);
-    if (!paragraph.length || !IsTask([self blockForParagraph:paragraph])) return NO;
-    NSUInteger firstGlyph = [layout glyphIndexForCharacterAtIndex:paragraph.location];
-    NSRect line = [layout lineFragmentUsedRectForGlyphAtIndex:firstGlyph effectiveRange:NULL];
-    if (!NSPointInRect(point, NSInsetRect([self taskBoxInLine:line atPosition:paragraph.location origin:origin], -2, -2))) return NO;
+    NSRange paragraph = [self taskParagraphAtPoint:point origin:origin];
+    if (paragraph.location == NSNotFound) return NO;
     [self toggleTaskInParagraph:paragraph];
     return YES;
 }
