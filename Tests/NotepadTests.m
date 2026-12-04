@@ -24,6 +24,10 @@ static void Expect(BOOL condition, NSString *message) {
 - (NPBlockStyle)blockForParagraph:(NSRange)paragraph;
 - (BOOL)checkboxHitRectContainsPoint:(NSPoint)point;
 - (BOOL)toggleTaskAtPoint:(NSPoint)point origin:(NSPoint)origin;
+- (NSRect)taskDragHandleForParagraph:(NSRange)paragraph origin:(NSPoint)origin;
+- (BOOL)shouldAnimateTaskMoves;
+- (NSRect)taskDragBand;
+- (NSRect)taskMotionBand;
 @end
 
 @interface NPLiveEditor (PasteTests)
@@ -42,15 +46,30 @@ static void Expect(BOOL condition, NSString *message) {
 @interface NPTabStrip (TabReorderingTests)
 - (NSUInteger)insertionIndexAtPoint:(NSPoint)point;
 - (NSMenu *)allTabsMenu;
+- (void)beginTabDrag:(NSView *)tab atPoint:(NSPoint)point;
+- (void)updateTabDragAtPoint:(NSPoint)point;
+- (void)finishTabDragAtPoint:(NSPoint)point;
+- (BOOL)usesReducedTabMotion;
+@end
+
+@interface MotionTestTabStrip : NPTabStrip
+@property (nonatomic) BOOL reducedMotion;
+@end
+
+@implementation MotionTestTabStrip
+- (BOOL)usesReducedTabMotion { return self.reducedMotion; }
 @end
 
 @interface CheckboxCursorTestEditor : NPLiveEditor
 @property (nonatomic) NSUInteger paragraphReads;
 @property (nonatomic, strong) NSMutableArray<NSValue *> *capturedArrowRects;
+@property (nonatomic) BOOL animatesChecklist;
 - (NSArray<NSValue *> *)checkboxCursorRects;
 @end
 
 @implementation CheckboxCursorTestEditor
+- (BOOL)shouldAnimateTaskMoves { return self.animatesChecklist; }
+
 - (NPBlockStyle)blockForParagraph:(NSRange)paragraph {
     self.paragraphReads++;
     return [super blockForParagraph:paragraph];
@@ -753,6 +772,68 @@ static void TestChecklistMoves(void) {
            NSEqualRanges(newSelection, NSMakeRange([@"Intro\r" length], 0)),
            @"Moving an empty parent after a bare CR preserves its paragraph and maps its caret.");
     puts("PASS checklist moves");
+}
+
+static void TestChecklistDragInteraction(CheckboxCursorTestEditor *editor) {
+    NSString *source = @"- [ ] **Alpha**\n    - [x] Child\n- [ ] Bravo\n- [x] Done";
+    NPBlockStyle trailing;
+    NSUInteger level;
+    NSAttributedString *document = NPDecodeMarkdownWithListLevel(source, &trailing, &level);
+    [editor configureMarkdownEnabled:YES checkboxesEnabled:YES sortCompletedTasks:YES];
+    [editor configureChecklistReordering:YES];
+    editor.animatesChecklist = YES;
+    [editor loadDocument:document trailingBlock:trailing listLevel:level];
+    [editor.tabUndoManager removeAllActions];
+    NSUInteger child = [editor.string rangeOfString:@"Child"].location;
+    NSRange selection = NSMakeRange(child, 3);
+    [editor setSelectedRange:selection];
+    [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
+    NSPoint origin = editor.textContainerOrigin;
+    NSRange alpha = [editor.string paragraphRangeForRange:[editor.string rangeOfString:@"Alpha"]];
+    NSRange bravo = [editor.string paragraphRangeForRange:[editor.string rangeOfString:@"Bravo"]];
+    NSRect alphaHandle = [editor taskDragHandleForParagraph:alpha origin:origin];
+    NSRect bravoHandle = [editor taskDragHandleForParagraph:bravo origin:origin];
+    Expect(!NSIsEmptyRect(alphaHandle) && !NSIsEmptyRect(bravoHandle), @"Both checklist drag handles are available.");
+    NSPoint pickup = NSMakePoint(NSMidX(alphaHandle), NSMidY(alphaHandle));
+    NSPoint drop = NSMakePoint(NSMidX(bravoHandle), NSMaxY(bravoHandle) - 3);
+    NSPoint outside = NSMakePoint(NSMaxX(editor.visibleRect) + 30, drop.y);
+    [editor mouseDown:EditorPointerEvent(editor, NSEventTypeLeftMouseDown, pickup)];
+    [editor mouseDragged:EditorPointerEvent(editor, NSEventTypeLeftMouseDragged, drop)];
+    Expect(!NSIsEmptyRect([editor taskDragBand]) && [editor.string isEqualToString:document.string] &&
+           NSEqualRanges(editor.selectedRange, selection),
+           @"Dragging a nested checklist group starts a preview and keeps the document and selection intact until drop.");
+    [editor mouseUp:EditorPointerEvent(editor, NSEventTypeLeftMouseUp, outside)];
+    Expect([editor.string isEqualToString:document.string] && !editor.tabUndoManager.canUndo,
+           @"Dropping outside the editor leaves the checklist and undo history untouched.");
+
+    [editor mouseDown:EditorPointerEvent(editor, NSEventTypeLeftMouseDown, pickup)];
+    [editor mouseDragged:EditorPointerEvent(editor, NSEventTypeLeftMouseDragged, drop)];
+    Perform(editor, ^{ [editor mouseUp:EditorPointerEvent(editor, NSEventTypeLeftMouseUp, drop)]; });
+    NSString *moved = @"- [ ] Bravo\n- [ ] **Alpha**\n    - [x] Child\n- [x] Done";
+    NSString *encoded = NPEncodeMarkdownWithListLevel(editor.textStorage, TrailingBlock(editor), TrailingLevel(editor));
+    Expect([encoded isEqualToString:moved] &&
+           editor.selectedRange.location == [editor.string rangeOfString:@"Child"].location,
+           @"Dropping a checklist group moves its child and selection while keeping its formatting.");
+    [editor.tabUndoManager undo];
+    encoded = NPEncodeMarkdownWithListLevel(editor.textStorage, TrailingBlock(editor), TrailingLevel(editor));
+    Expect([encoded isEqualToString:source] && NSEqualRanges(editor.selectedRange, selection),
+           @"One undo restores the reordered checklist and selection.");
+
+    NSString *sorted = @"- [ ] Bravo\n- [x] **Alpha**\n    - [x] Child\n- [x] Done";
+    [editor setSelectedRange:NSMakeRange(alpha.location, 0)];
+    Perform(editor, ^{ [editor toggleTaskAtSelection]; });
+    encoded = NPEncodeMarkdownWithListLevel(editor.textStorage, TrailingBlock(editor), TrailingLevel(editor));
+    Expect([encoded isEqualToString:sorted] && !NSIsEmptyRect([editor taskMotionBand]),
+           @"Completing a checkbox animates the automatically sorted group into place.");
+    [editor.tabUndoManager undo];
+
+    editor.animatesChecklist = NO;
+    Perform(editor, ^{ [editor toggleTaskAtSelection]; });
+    encoded = NPEncodeMarkdownWithListLevel(editor.textStorage, TrailingBlock(editor), TrailingLevel(editor));
+    Expect([encoded isEqualToString:sorted] && NSIsEmptyRect([editor taskMotionBand]),
+           @"With Reduce Motion, the same sorted edit takes effect immediately.");
+    [editor configureChecklistReordering:NO];
+    puts("PASS checklist drag interaction");
 }
 
 static void TestMarkdownAndSnapshots(void) {
@@ -1571,6 +1652,61 @@ static void TestTabStripLayout(void) {
     puts("PASS tab strip layout");
 }
 
+static void TestTabDragMotion(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 680, 240)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSButton *add = [NSButton buttonWithTitle:@"+" target:nil action:NULL];
+    MotionTestTabStrip *strip = [[MotionTestTabStrip alloc] initWithNewTabButton:add];
+    strip.frame = NSMakeRect(0, 0, 680, 40);
+    [window.contentView addSubview:strip];
+    NSView *document = strip.tabDocument;
+    NSView *first = AddTestTab(document, @"First");
+    NSView *second = AddTestTab(document, @"Second");
+    NSView *third = AddTestTab(document, @"Third");
+    NSView *settings = AddTestTab(document, @"Settings");
+    NSArray *original = @[first, second, third, settings];
+    [strip updateLayoutWithUtilityTabs:@[settings] selectedTab:first];
+    [window.contentView layoutSubtreeIfNeeded];
+    NSRect firstFrame = first.frame;
+    NSRect secondFrame = second.frame;
+    NSPoint pickup = [strip convertPoint:NSMakePoint(NSMidX(firstFrame), NSMidY(firstFrame)) fromView:document];
+    NSPoint drop = [strip convertPoint:NSMakePoint(NSMaxX(third.frame) - 4, NSMidY(third.frame)) fromView:document];
+    __block NSUInteger edits = 0;
+    __block NSUInteger insertion = NSNotFound;
+    strip.reorderTab = ^BOOL(NSView *tab, NSUInteger index) {
+        Expect(tab == first, @"The callback receives the original tab view.");
+        edits++;
+        insertion = index;
+        return YES;
+    };
+
+    [strip beginTabDrag:first atPoint:pickup];
+    [strip updateTabDragAtPoint:drop];
+    Expect(NSMinX(first.frame) > NSMinX(firstFrame) + 20 &&
+           [document.subviews isEqualToArray:original] && edits == 0,
+           @"The dragged tab follows the pointer while the real tab order is unchanged.");
+    [strip cancelTabDrag];
+    Expect(NSEqualRects(first.frame, firstFrame) && NSEqualRects(second.frame, secondFrame) && edits == 0,
+           @"Cancel restores the tab frames without a reorder callback.");
+
+    [strip beginTabDrag:first atPoint:pickup];
+    [strip finishTabDragAtPoint:NSMakePoint(drop.x, NSMaxY(strip.bounds) + 10)];
+    Expect([document.subviews isEqualToArray:original] && edits == 0,
+           @"Releasing outside the strip leaves tab order unchanged.");
+    [strip cancelTabDrag];
+
+    strip.reducedMotion = YES;
+    [strip beginTabDrag:first atPoint:pickup];
+    [strip updateTabDragAtPoint:drop];
+    [strip finishTabDragAtPoint:drop];
+    Expect(edits == 1 && insertion == 3 && [document.subviews isEqualToArray:@[second, third, first, settings]],
+           @"With Reduce Motion, a valid drop commits the logical insertion immediately and leaves Settings last.");
+    [window close];
+    puts("PASS tab drag motion");
+}
+
 int main(void) {
     @autoreleasepool {
         NSApplication *app = NSApplication.sharedApplication;
@@ -1605,6 +1741,7 @@ int main(void) {
         TestTabStripLayout();
         TestTabSidebarLayout();
         TestTabOrderRoundTrip();
+        TestTabDragMotion();
         TestOptionalEditorFeatures(editor);
         TestPastedURLs(editor);
         TestEditorFontChoice(editor);
@@ -1615,6 +1752,7 @@ int main(void) {
         TestCheckboxes(editor);
         TestNewCheckboxSorting(editor);
         TestChecklistMoves();
+        TestChecklistDragInteraction(editor);
         TestCheckboxCursors(editor);
         TestScrolledCheckboxCursor();
         TestMarkdownAndSnapshots();

@@ -4,6 +4,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 // Returns a replacement for the adjacent task siblings, including their children.
+// When supplied, toggledLocation is the new position of the toggled task.
 NSAttributedString * _Nullable NPTaskListByToggling(NSAttributedString *document,
                                                    NPBlockStyle trailingBlock,
                                                    NSUInteger trailingListLevel,
@@ -13,7 +14,8 @@ NSAttributedString * _Nullable NPTaskListByToggling(NSAttributedString *document
                                                    NSRange *replacementRange,
                                                    NSRange *newSelection,
                                                    NPBlockStyle *newTrailingBlock,
-                                                   NSUInteger *newTrailingListLevel);
+                                                   NSUInteger *newTrailingListLevel,
+                                                   NSUInteger * _Nullable toggledLocation);
 
 // Adds an unchecked sibling if continuing the target task would put it below completed tasks.
 NSAttributedString * _Nullable NPTaskListByInsertingUnchecked(NSAttributedString *document,
@@ -40,5 +42,21 @@ NSAttributedString * _Nullable NPTaskListByMoving(NSAttributedString *document,
                                                  NPBlockStyle *newTrailingBlock,
                                                  NSUInteger *newTrailingListLevel,
                                                  NSUInteger * _Nullable insertionLocation);
+
+// Also reports the new position of the moved task.
+NSAttributedString * _Nullable NPTaskListByMovingWithLocation(NSAttributedString *document,
+                                                             NPBlockStyle trailingBlock,
+                                                             NSUInteger trailingListLevel,
+                                                             NSRange selection,
+                                                             NSUInteger sourceParagraphLocation,
+                                                             NSUInteger destinationParagraphLocation,
+                                                             BOOL insertAfter,
+                                                             BOOL sortCompletedTasks,
+                                                             NSRange *replacementRange,
+                                                             NSRange *newSelection,
+                                                             NPBlockStyle *newTrailingBlock,
+                                                             NSUInteger *newTrailingListLevel,
+                                                             NSUInteger * _Nullable insertionLocation,
+                                                             NSUInteger * _Nullable movedLocation);
 
 NS_ASSUME_NONNULL_END
