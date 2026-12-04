@@ -14,30 +14,43 @@ This started as something I built for myself. I’m sharing it for anyone who wa
 
 ## Settings and writing
 
-Notepad starts with plain text and the system appearance. Choose **Notepad → Settings…** or press **⌘,** to open the Settings tab. Choose a category to find its controls. Press **⌘W** while viewing Settings to return to your note.
+Notepad starts as a plain-text editor with the system appearance. Open or save `.txt` and Markdown files, keep notes in tabs, and use Find and Undo within each note. Choose **Notepad → Settings…** or press **⌘,** to open Settings in a tab. The optional tools below start off on a fresh install.
 
-- **Markdown formatting** enables live Markdown, the corresponding Format commands, and Paste as Markdown.
-- **Checkboxes** enables interactive task lists independently of Markdown. **Move completed checkboxes to the bottom** groups finished tasks below unfinished tasks when you toggle a checkbox.
-- **Drag to reorder checklist items** adds a handle beside each checklist item in **Settings → Editing**. It starts off and requires Checkboxes. Dragging an item moves its nested children and can be undone in one step.
-- **Kanban board** in **Settings → Editing → Organization** adds **View → Kanban Board**. Add plain-text cards to To Do, Doing, or Done, and use each card’s menu to edit or move it. The board is off by default. Cards and their order stay saved when you turn it off.
-- **Wrap long lines** fits long lines to the editor width.
-- **Check spelling as you type** shows the system spelling indicators for misspelled words. Automatic correction stays off, so the text you type is left as entered.
-- **Restore tabs and drafts on launch** opens previous tabs automatically. **File → Restore Saved Tabs** brings drafts back whenever automatic restore is off.
-- **Always show the tab bar** keeps the bar visible when you have one tab. The bar appears automatically when you open more tabs.
-- **Show tabs in a sidebar** lists tabs on the left. Turn it on in **Notepad → Settings… → Tabs & Drafts**. Notepad remembers your layout and keeps your open notes in order when you switch.
-- **Drag to reorder tabs** lets you drag note tabs by their titles. Find it in **Notepad → Settings… → Tabs & Drafts**. It is off by default, and Notepad remembers the order with your drafts.
-- **Appearance** offers System, Light, Dark, and Paper themes, with font and text-size controls.
-- **Custom Theme** in **Settings → Appearance** lets you set editor background and text colors and choose matte transparency. It starts off. Notepad remembers your choices and uses a contrasting text color when the selected colors are too similar.
+### Editing
 
-File opening and saving, Find, and separate undo history for each tab are available in the plain editor. Drafts and their saved formatting remain available when optional tools are off.
+| Setting | What it enables |
+| --- | --- |
+| **Markdown formatting** | Live Markdown, the Format menu’s text styles, and **Edit → Paste as Markdown**. |
+| **Wrap long lines** | Fit long lines to the editor width. |
+| **Check spelling as you type** | Show macOS spelling hints in new and reopened notes. Automatic correction stays off. |
+| **Make pasted URLs clickable** | Turn a pasted standalone HTTP or HTTPS address into a link, independently of Markdown. |
+| **Checkboxes** | Click to check or uncheck tasks, independently of Markdown. |
+| **Move completed checkboxes to the bottom** | Keep unfinished tasks above completed tasks in the same list. Requires **Checkboxes**. |
+| **Drag to reorder checklist items** | Drag the handle beside an item to move it and its nested items. Requires **Checkboxes**. Undo restores the previous order. |
 
-The app is written in Objective-C using AppKit and Foundation. Notes are stored on your Mac, and the source builds with Apple’s tools.
+### Kanban board
+
+Turn on **Kanban board** under **Settings → Editing → Organization**, then choose **View → Kanban Board**. The board opens in a tab with **To Do**, **Doing**, and **Done** columns. The columns stack in a narrow window.
+
+Use **Add Card** to write a plain-text card in any column. Open a card’s **…** menu to edit it, move it to another column, or delete it after confirming. A moved card goes to the end of its destination column. Cards and their order are saved locally and stay available when you turn the board off and back on.
+
+### Tabs & Drafts
+
+- **Show tabs in a sidebar** lists tabs on the left. The top tab bar shrinks tabs as space runs out, then scrolls when more tabs are open.
+- **Always show the tab bar** keeps the top bar visible even with a single note. **Drag to reorder tabs** lets you drag note tabs by their titles and saves the order with your drafts. Both settings are available in the top tab bar layout.
+- **Restore tabs and drafts on launch** reopens your notes automatically. You can also choose **File → Restore Saved Tabs** whenever you need them.
+
+### Appearance
+
+Choose **System**, **Light**, **Dark**, or **Paper** under **Theme**. The **Font** menu offers System, Monospaced, and installed font families. **Text size** applies to open and new notes. Notepad remembers both settings. Code stays monospaced.
+
+In **Custom Theme**, turn on **Use a custom theme** to set the editor’s background and text colors independently. **Background transparency** runs from opaque to 65% with a matte effect. Notepad remembers your choices and adjusts low-contrast text for readability.
 
 ## Updates
 
-Choose **Notepad → Check for Updates…** to look for a new version. With **Automatically check for updates** enabled in Settings, Notepad checks when it opens and periodically while it runs. If a background check finds a new version, a download button appears in the title bar. The update dialog shows the version’s release notes when available.
+Choose **Notepad → Check for Updates…** to look for a new version. To check when Notepad opens and periodically while it runs, turn on **Automatically check for updates** under **Settings → Updates**. When a background check finds a new version, click the download button in the title bar to see the update. The update dialog shows the release notes when available.
 
-If your copy of Notepad predates the update menu, install the newer app from a disk image once.
+If your copy predates the update menu, install the current disk image once.
 
 ## Install
 
@@ -49,7 +62,7 @@ Notepad runs on macOS 13 Ventura or later. The public disk image is signed with 
 2. Double-click the `.dmg` in Finder. Drag **Notepad** onto the **Applications** shortcut in the window.
 3. Eject the disk image in Finder, then open **Notepad** from Applications. You can delete the downloaded disk image after that.
 
-**Updating a previous installation?** Quit Notepad with **⌘Q** first. Drag the app from the disk image into the folder that contains your existing copy and choose **Replace**. The source installer uses your home Applications folder. To open it in Finder, press **⇧⌘G**, enter `~/Applications`, and press Return. Your tabs and drafts are stored separately. Bring them back with **File → Restore Saved Tabs**, or turn on automatic restore in Settings.
+**Updating a previous installation?** Quit Notepad with **⌘Q** first. Drag the app from the disk image into the folder that contains your existing copy and choose **Replace**. The source installer uses your home Applications folder. To open it in Finder, press **⇧⌘G**, enter `~/Applications`, and press Return. Your drafts and Kanban cards are stored separately from the app. See [Drafts and files](#drafts-and-files) for how to reopen saved notes.
 
 ### Install from the source ZIP
 
@@ -85,36 +98,40 @@ Return continues an enabled list at its current level. On an empty nested item, 
 
 When writing between prewritten emphasis markers, press Right Arrow or Escape to finish that typing style. Live typing accepts `__italic__` as a convenience. Opening a Markdown file follows the usual convention that double underscores mean bold.
 
-**Edit → Paste as Markdown** formats supported Markdown from your clipboard. Ordinary paste keeps the clipboard text. To make pasted HTTP and HTTPS addresses clickable, turn on **Make pasted URLs clickable** in **Notepad → Settings… → Editing**. The option is off by default and works independently of Markdown. Links are kept with saved drafts, and saving as `.txt` writes the visible text.
+**Edit → Paste as Markdown** formats supported Markdown from your clipboard. With **Make pasted URLs clickable** enabled, pasting a web address on its own creates a link. Links are kept with saved drafts.
 
-Markdown files opened with formatting off start as source text. Saving as `.md` preserves supported formatting as Markdown.
+Open a `.md` or `.markdown` file with formatting off to edit its source text. Save as `.md` to keep supported Markdown formatting, or save as `.txt` to write the visible text.
 
-## Shortcuts and appearance
+## Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
+| ⌘, | Open Settings |
 | ⌘T | New tab |
+| ⌃Tab / ⌃⇧Tab | Select next or previous tab |
 | ⌘W | Close tab |
 | ⇧⌘T | Reopen a recently closed tab |
 | ⌘O | Open a file |
 | ⌘S | Save the current tab as a file |
 | ⇧⌘S | Save As |
-| ⌘F | Find in the current tab |
+| ⌘F | Find in the current note |
+| ⌘G / ⇧⌘G | Find next or previous match |
 | ⌘Z / ⇧⌘Z | Undo / redo |
-| ⌥⇧⌘V | Paste as Markdown |
+| ⌘B / ⌘I | Apply bold or italic to selected text with Markdown enabled |
+| ⌥⇧⌘V | Paste as Markdown with Markdown enabled |
 | ⌘+ or ⌘= / ⌘− / ⌘0 | Increase / decrease / reset text size |
-
-Choose the theme, font, and text size in **Notepad → Settings… → Appearance**. The Font menu starts with System (the default) and Monospaced, followed by the font families installed on your Mac. Your choice applies to open and new notes and is remembered the next time you open Notepad. If the font is unavailable, Notepad uses System. Code stays monospaced.
 
 ## Drafts and files
 
-Open tabs and their formatting are saved in `~/Library/Application Support/com.kudala.notepad/session.json`. This draft data is separate from the installed app, so updating the app preserves it. Use **File → Restore Saved Tabs** for drafts from previous launches, or **⇧⌘T** to reopen a recently closed tab.
+Notepad saves open tabs and their formatting in `~/Library/Application Support/com.kudala.notepad/session.json`. It keeps Kanban cards separately in `kanban.json` in the same folder. Updating the app preserves this data.
 
-Use **⌘S** when you want a file outside the app. Edits to an opened file remain in the draft session until you explicitly save the file. Theme, font, and text-size preferences use macOS user defaults.
+Notepad saves drafts even when automatic tab restore is off. Use **File → Restore Saved Tabs** to bring back drafts from a previous launch, or **⇧⌘T** to reopen a recently closed note. To save a standalone file, press **⌘S**. When you edit an existing file, Notepad keeps those changes in its draft until you save them to the file.
 
 You can remove the downloaded ZIP and source folder after installation. Move any notes you saved inside that folder before deleting it.
 
 ## Build and contribute
+
+Notepad is written in Objective-C using AppKit and Foundation.
 
 To build without installing, run this from the repository folder on your Mac.
 
