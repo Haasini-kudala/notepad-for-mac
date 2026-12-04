@@ -353,7 +353,7 @@
     }
     if (recognizer.state == NSGestureRecognizerStateEnded && !recognizer.startedDrag &&
         tab.superview == self.tabDocument) {
-        [button performClick:nil];
+        if (button.enabled) [button sendAction:button.action to:button.target];
         return;
     }
     if (!tab || tab != _draggedTab) return;

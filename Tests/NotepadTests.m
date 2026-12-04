@@ -1750,11 +1750,23 @@ static void SendTabPointerSequence(NSWindow *window, NSPoint start, NSPoint end,
                                        windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
         [NSApp postEvent:event atStart:NO];
     }
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:0.15];
-    while (deadline.timeIntervalSinceNow > 0) {
-        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:deadline
-                                              inMode:NSDefaultRunLoopMode dequeue:YES];
-        if (event) [NSApp sendEvent:event];
+    // Use a marker to drain the sequence even if the first event takes longer on CI.
+    const short endOfSequence = 130;
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+                                  modifierFlags:0 timestamp:pressed + hold + 0.03 windowNumber:window.windowNumber
+                                        context:nil subtype:endOfSequence data1:0 data2:0] atStart:NO];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    for (;;) {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:deadline inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (!event) Expect(NO, @"The queued pointer sequence was delivered to the test window.");
+        if (event.type == NSEventTypeApplicationDefined && event.subtype == endOfSequence) break;
+        if (event.windowNumber == window.windowNumber &&
+            (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeLeftMouseDragged ||
+             event.type == NSEventTypeLeftMouseUp)) {
+            [window sendEvent:event];
+        } else {
+            [NSApp sendEvent:event];
+        }
     }
 }
 
@@ -1785,10 +1797,11 @@ static void TestTabClickAndHold(void) {
 
     NSPoint start = [first convertPoint:NSMakePoint(NSMidX(first.bounds), NSMidY(first.bounds)) toView:nil];
     NSPoint far = [second convertPoint:NSMakePoint(NSMaxX(second.bounds) - 4, NSMidY(second.bounds)) toView:nil];
-    NSPoint outside = [strip convertPoint:NSMakePoint(far.x, NSMaxY(strip.bounds) + 12) toView:nil];
+    NSPoint outside = [strip convertPoint:NSMakePoint(NSMidX(strip.bounds), NSMaxY(strip.bounds) + 12) toView:nil];
     SendTabPointerSequence(window, start, NSMakePoint(start.x + 8, start.y), 0.03);
     Expect(strip.tabClicks == 1 && reorders == 0 && [strip.tabDocument.subviews isEqualToArray:original],
-           @"A quick click with pointer movement selects once and leaves the tab order intact.");
+           [NSString stringWithFormat:@"A quick click with pointer movement selects once and leaves the tab order intact (%lu clicks, %lu reorders).",
+                                     (unsigned long)strip.tabClicks, (unsigned long)reorders]);
     SendTabPointerSequence(window, start, NSMakePoint(start.x + 2, start.y), 0.6);
     Expect(strip.tabClicks == 2 && reorders == 0, @"A held press with only a small movement still selects the note.");
     SendTabPointerSequence(window, start, outside, 0.6);
