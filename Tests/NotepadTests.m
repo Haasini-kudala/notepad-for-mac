@@ -41,6 +41,7 @@ static void Expect(BOOL condition, NSString *message) {
 
 @interface NPTabStrip (TabReorderingTests)
 - (NSUInteger)insertionIndexAtPoint:(NSPoint)point;
+- (NSMenu *)allTabsMenu;
 @end
 
 @interface CheckboxCursorTestEditor : NPLiveEditor
@@ -1003,6 +1004,20 @@ static BOOL TabIsVisible(NSView *tab, NSScrollView *scroller) {
            NSMaxX(tab.frame) <= NSMaxX(visible) + 0.5;
 }
 
+static NSButton *AllTabsButtonInStrip(NPTabStrip *strip) {
+    for (NSView *view in strip.subviews) {
+        if ([view.identifier isEqualToString:@"NotepadAllTabsButton"]) return (NSButton *)view;
+    }
+    return nil;
+}
+
+static NSView *AddTestTab(NSView *document, NSString *title) {
+    NSView *tab = [NSView new];
+    tab.accessibilityLabel = title;
+    [document addSubview:tab];
+    return tab;
+}
+
 static NSControl *SettingsControlInView(NSView *view, NSString *key) {
     if ([view isKindOfClass:NSControl.class] && [view.identifier isEqualToString:key]) {
         return (NSControl *)view;
@@ -1258,8 +1273,10 @@ static void TestTabSidebarLayout(void) {
     NSArray<NSView *> *tabs = document.subviews;
     NSView *first = tabs.firstObject;
     [strip updateLayoutWithUtilityTabs:@[settings] selectedTab:first];
-    Expect(!strip.showsTabsInSidebar && scroller.hasHorizontalScroller && !scroller.hasVerticalScroller,
-           @"The default tab bar scrolls horizontally.");
+    NSButton *allTabs = AllTabsButtonInStrip(strip);
+    Expect(!strip.showsTabsInSidebar && !scroller.hasHorizontalScroller && !scroller.hasVerticalScroller &&
+           allTabs && !allTabs.hidden,
+           @"Crowded top tabs have an All Tabs button and no scrollbars.");
 
     strip.showsTabsInSidebar = YES;
     strip.frame = NSMakeRect(0, 0, 176, 240);
@@ -1269,9 +1286,9 @@ static void TestTabSidebarLayout(void) {
     Expect(NSMinY(firstInWindow) >= NSMaxY(nextInWindow) &&
            fabs(NSMinX(firstInWindow) - NSMinX(nextInWindow)) < 0.5,
            @"The sidebar displays the same note tabs in order from top to bottom.");
-    Expect(scroller.hasVerticalScroller && !scroller.hasHorizontalScroller &&
+    Expect(scroller.hasVerticalScroller && !scroller.hasHorizontalScroller && allTabs.hidden &&
            NSHeight(document.frame) > NSHeight(scroller.documentVisibleRect),
-           @"Long sidebar lists overflow vertically instead of widening the sidebar.");
+           @"Long sidebar lists scroll vertically and hide the top bar overflow button.");
     NSRect addFrame = add.frame;
     Expect(!NSIsEmptyRect(addFrame) && NSContainsRect(strip.bounds, addFrame) &&
            !NSIntersectsRect(addFrame, scroller.frame), @"The New Tab button stays outside the sidebar's scrolling list.");
@@ -1294,8 +1311,8 @@ static void TestTabSidebarLayout(void) {
     strip.showsTabsInSidebar = NO;
     [strip updateLayoutWithUtilityTabs:@[settings] selectedTab:first];
     NSPoint leading = NSMakePoint(NSMinX(first.frame) + 1, NSMidY(first.frame));
-    Expect([document.subviews isEqualToArray:tabs] && scroller.hasHorizontalScroller &&
-           !scroller.hasVerticalScroller && NSMaxX(first.frame) <= NSMinX(tabs[1].frame) &&
+    Expect([document.subviews isEqualToArray:tabs] && !scroller.hasHorizontalScroller &&
+           !scroller.hasVerticalScroller && !allTabs.hidden && NSMaxX(first.frame) <= NSMinX(tabs[1].frame) &&
            TabIsVisible(first, scroller) &&
            [strip insertionIndexAtPoint:[strip convertPoint:leading fromView:document]] == 0,
            @"Returning to the top bar restores horizontal layout and drop positions with the same tabs.");
@@ -1360,19 +1377,23 @@ static void TestTabStripLayout(void) {
     [window.contentView layoutSubtreeIfNeeded];
     NSView *document = strip.tabDocument;
     NSScrollView *scroller = document.enclosingScrollView;
-    NSView *first = [NSView new];
-    [document addSubview:first];
+    NSView *first = AddTestTab(document, @"Note 1");
     [strip updateLayoutWithUtilityTabs:@[] selectedTab:first];
     [window.contentView layoutSubtreeIfNeeded];
     CGFloat preferred = NSWidth(first.frame);
+    NSButton *allTabs = AllTabsButtonInStrip(strip);
+    Expect(allTabs && allTabs.hidden && !scroller.hasHorizontalScroller,
+           @"A single top tab shows neither a scrollbar nor the overflow button.");
 
-    for (NSUInteger i = 1; i < 5; i++) [document addSubview:[NSView new]];
+    for (NSUInteger i = 2; i <= 5; i++) {
+        AddTestTab(document, [NSString stringWithFormat:@"Note %lu", (unsigned long)i]);
+    }
     [strip updateLayoutWithUtilityTabs:@[] selectedTab:document.subviews.lastObject];
     [window.contentView layoutSubtreeIfNeeded];
     CGFloat compact = NSWidth(first.frame);
     Expect(compact > 0 && compact < preferred, @"Crowded tabs shrink before scrolling.");
-    Expect(NSWidth(document.frame) <= NSWidth(scroller.documentVisibleRect) + 1,
-           @"Five notes fit side by side in a 680-point window.");
+    Expect(NSWidth(document.frame) <= NSWidth(scroller.documentVisibleRect) + 1 && allTabs.hidden,
+           @"Five notes fit side by side without the overflow button in a 680-point window.");
     Expect(NSWidth(window.contentView.bounds) == 680, @"Opening notes preserves the window width.");
     [window setContentSize:NSMakeSize(920, 240)];
     [window.contentView layoutSubtreeIfNeeded];
@@ -1392,43 +1413,71 @@ static void TestTabStripLayout(void) {
            [strip insertionIndexAtPoint:NSMakePoint(atStart.x, NSMaxY(strip.bounds) + 1)] == NSNotFound,
            @"The new-tab button and points outside the bar are not reorder targets.");
 
-    scroller.scrollerStyle = NSScrollerStyleLegacy;
-    for (NSUInteger i = 5; i < 12; i++) [document addSubview:[NSView new]];
-    NSView *settings = [NSView new];
-    NSView *board = [NSView new];
-    [document addSubview:settings];
-    [document addSubview:board];
+    [window setContentSize:NSMakeSize(370, 240)];
+    [window.contentView layoutSubtreeIfNeeded];
+    Expect(NSWidth(first.frame) > 0 && NSWidth(first.frame) < 80 && allTabs.hidden &&
+           NSWidth(document.frame) <= NSWidth(scroller.documentVisibleRect) + 1,
+           @"Tabs fit below the old 80-point minimum before the overflow button appears.");
+
+    for (NSUInteger i = 6; i <= 12; i++) {
+        AddTestTab(document, [NSString stringWithFormat:@"Note %lu", (unsigned long)i]);
+    }
+    NSView *settings = AddTestTab(document, @"Settings");
+    NSView *board = AddTestTab(document, @"Kanban");
     NSArray<NSView *> *utilityTabs = @[settings, board];
+    NSArray<NSView *> *tabOrder = document.subviews;
     [strip updateLayoutWithUtilityTabs:utilityTabs selectedTab:board];
     [window setContentSize:NSMakeSize(330, 240)];
-    [window.contentView layoutSubtreeIfNeeded];
-    Expect(NSWidth(window.contentView.bounds) == 330 && NSWidth(document.frame) > NSWidth(scroller.documentVisibleRect),
-           @"Overflow scrolls inside the window at its minimum width.");
-    Expect(TabIsVisible(settings, scroller) && TabIsVisible(board, scroller),
-           @"The active Kanban tab and its neighboring Settings tab stay visible when resizing into overflow.");
-    Expect(NSHeight(scroller.documentVisibleRect) >= NSHeight(settings.frame) &&
-           NSContainsRect(strip.bounds, scroller.frame),
-           @"A visible scrollbar has its own space below the tab controls.");
-    NSPoint atSettings = [strip convertPoint:NSMakePoint(NSMidX(settings.frame), NSMidY(settings.frame)) fromView:document];
+    for (NSNumber *style in @[@(NSScrollerStyleLegacy), @(NSScrollerStyleOverlay)]) {
+        scroller.scrollerStyle = style.integerValue;
+        [strip updateLayoutWithUtilityTabs:utilityTabs selectedTab:board];
+        [window.contentView layoutSubtreeIfNeeded];
+        Expect(NSWidth(window.contentView.bounds) == 330 && !scroller.hasHorizontalScroller &&
+               fabs(NSHeight(strip.frame) - 40) < 0.5 && NSWidth(document.frame) > NSWidth(scroller.documentVisibleRect),
+               @"Overflow keeps the same 40-point height and no scrollbar in either macOS scroller style.");
+        Expect(TabIsVisible(board, scroller) && !allTabs.hidden,
+               @"The active Kanban tab and the overflow button stay visible at the minimum window width.");
+    }
+
     NSPoint atBoard = [strip convertPoint:NSMakePoint(NSMidX(board.frame), NSMidY(board.frame)) fromView:document];
-    Expect(NSMinX(scroller.documentVisibleRect) > 0 && [strip insertionIndexAtPoint:atSettings] == 12 &&
-           [strip insertionIndexAtPoint:atBoard] == 12,
-           @"The scrolled drag destination uses document coordinates and clamps both utility tabs to the end of the notes.");
-    NSScroller *scrollbar = scroller.horizontalScroller;
-    NSPoint atScrollbar = [strip convertPoint:NSMakePoint(NSMidX(scrollbar.bounds), NSMidY(scrollbar.bounds)) fromView:scrollbar];
-    Expect([strip insertionIndexAtPoint:atScrollbar] == NSNotFound, @"The horizontal scrollbar is not a reorder target.");
-    Expect(NSWidth(add.frame) > 0 && NSMinX(add.frame) >= NSMaxX(scroller.frame) &&
-           NSMaxX(add.frame) <= NSWidth(strip.bounds), @"The new-tab button stays reachable beside the scroller.");
-    [strip updateLayoutWithUtilityTabs:utilityTabs selectedTab:first];
-    Expect(TabIsVisible(first, scroller), @"Selecting the first note scrolls it back into view.");
+    Expect(NSMinX(scroller.documentVisibleRect) > 0 && [strip insertionIndexAtPoint:atBoard] == 12,
+           @"A drop on the scrolled Kanban tab inserts the note before the utility tabs.");
+    NSPoint atOverflow = [strip convertPoint:NSMakePoint(NSMidX(allTabs.bounds), NSMidY(allTabs.bounds)) fromView:allTabs];
+    Expect([strip insertionIndexAtPoint:atOverflow] == NSNotFound, @"The overflow button is not a reorder target.");
+    Expect(NSContainsRect(strip.bounds, add.frame) && NSContainsRect(strip.bounds, allTabs.frame) &&
+           !NSIntersectsRect(add.frame, allTabs.frame) && !NSIntersectsRect(add.frame, scroller.frame) &&
+           !NSIntersectsRect(allTabs.frame, scroller.frame),
+           @"New Tab and All Tabs stay fully accessible beside the scrolled document.");
+
+    __block NSView *selectedFromMenu = nil;
+    __weak NPTabStrip *weakStrip = strip;
+    strip.selectTab = ^(NSView *tab) {
+        selectedFromMenu = tab;
+        [weakStrip updateLayoutWithUtilityTabs:utilityTabs selectedTab:tab];
+    };
+    NSMenu *menu = [strip allTabsMenu];
+    Expect([[menu.itemArray valueForKey:@"title"] isEqualToArray:[tabOrder valueForKey:@"accessibilityLabel"]],
+           @"The All Tabs menu lists every note and utility tab in document order.");
+    NSMenuItem *firstItem = [menu itemAtIndex:0];
+    Expect([NSApp sendAction:firstItem.action to:firstItem.target from:firstItem] &&
+           selectedFromMenu == first && TabIsVisible(first, scroller),
+           @"The All Tabs menu selects and reveals a note outside the viewport.");
+    NSMenuItem *settingsItem = [menu itemWithTitle:@"Settings"];
+    Expect([NSApp sendAction:settingsItem.action to:settingsItem.target from:settingsItem] &&
+           selectedFromMenu == settings && TabIsVisible(settings, scroller) && [document.subviews isEqualToArray:tabOrder],
+           @"The menu also reveals Settings without changing tab order.");
+    NSPoint atSettings = [strip convertPoint:NSMakePoint(NSMidX(settings.frame), NSMidY(settings.frame)) fromView:document];
+    Expect([strip insertionIndexAtPoint:atSettings] == 12,
+           @"Drops on Settings also insert the note before the utility tabs.");
 
     for (NSView *tab in document.subviews) {
         if (tab != first) [tab removeFromSuperview];
     }
     [strip updateLayoutWithUtilityTabs:@[] selectedTab:first];
     [window.contentView layoutSubtreeIfNeeded];
-    Expect(NSWidth(first.frame) == preferred && NSWidth(window.contentView.bounds) == 330,
-           @"Closing tabs restores their preferred width without resizing the window.");
+    Expect(NSWidth(first.frame) == preferred && NSWidth(window.contentView.bounds) == 330 &&
+           allTabs.hidden && TabIsVisible(first, scroller),
+           @"Closing tabs hides the overflow button and restores preferred tab width in the same window.");
     [window close];
     puts("PASS tab strip layout");
 }
