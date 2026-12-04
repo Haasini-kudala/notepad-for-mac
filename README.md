@@ -6,7 +6,7 @@ I missed Windows Notepad after switching to a Mac, so I built the notepad I want
 
 Notepad for Mac is a native macOS app for quick notes and plain-text files. Write in a simple editor, open a tab when you need another note, and turn on writing tools in Settings when you want them.
 
-**[Download Notepad 1.7.3 preview for Mac (.dmg)](https://github.com/kudala-bharani/notepad-for-mac/releases/download/v1.7.3-preview/Notepad-1.7.3.dmg)**
+**[Download Notepad 1.7.4 preview for Mac (.dmg)](https://github.com/kudala-bharani/notepad-for-mac/releases/download/v1.7.4-preview/Notepad-1.7.4.dmg)**
 
 macOS 13 Ventura or later · Apple silicon and Intel · [Installation instructions](#install)
 
@@ -26,25 +26,25 @@ Notepad starts as a plain-text editor with the system appearance. Open or save `
 | **Make pasted URLs clickable** | Turn a pasted standalone HTTP or HTTPS address into a link, independently of Markdown. |
 | **Checkboxes** | Click to check or uncheck tasks, independently of Markdown. |
 | **Move completed checkboxes to the bottom** | Keep unfinished tasks above completed tasks in the same list. Requires **Checkboxes**. |
-| **Drag to reorder checklist items** | Drag the handle beside an item to move it and its nested items. Requires **Checkboxes**. Undo restores the previous order. |
+| **Drag to reorder checklist items** | Drag the handle beside an item to move it and its nested items. Nearby rows slide aside. Requires **Checkboxes**. Undo restores the previous order. |
 
 ### Kanban board
 
 Turn on **Kanban board** under **Settings → Editing → Organization**, then choose **View → Kanban Board**. The board opens in a tab with **To Do**, **Doing**, and **Done** columns. The columns stack in a narrow window.
 
-Use **Add Card** to write a plain-text card in any column. Open a card’s **…** menu to edit it, move it to another column, or delete it after confirming. A moved card goes to the end of its destination column. Cards and their order are saved locally and stay available when you turn the board off and back on.
+Use **Add Card** to write a plain-text card in any column. Drag a card to reorder it or move it between columns. Click the card to edit it, or click its trash button to delete it after confirming. Cards and their order are saved locally and stay available when you turn the board off and back on.
 
 ### Tabs & Drafts
 
-- **Show tabs in a sidebar** lists tabs on the left. The top tab bar shrinks tabs as space runs out, then scrolls when more tabs are open.
-- **Always show the tab bar** keeps the top bar visible even with a single note. **Drag to reorder tabs** lets you drag note tabs by their titles and saves the order with your drafts. Both settings are available in the top tab bar layout.
+- **Show tabs in a sidebar** lists tabs on the left. The top tab bar shrinks tabs as space runs out. Use **All Tabs** to find a tab when the bar fills up.
+- **Always show the tab bar** keeps the top bar visible even with a single note. **Drag to reorder tabs** lets you drag note tabs by their titles. Nearby tabs slide aside, and Notepad saves the new order with your drafts. Both settings are available in the top tab bar layout.
 - **Restore tabs and drafts on launch** reopens your notes automatically. You can also choose **File → Restore Saved Tabs** whenever you need them.
 
 ### Appearance
 
 Choose **System**, **Light**, **Dark**, or **Paper** under **Theme**. The **Font** menu offers System, Monospaced, and installed font families. **Text size** applies to open and new notes. Notepad remembers both settings. Code stays monospaced.
 
-In **Custom Theme**, turn on **Use a custom theme** to set the editor’s background and text colors independently. **Background transparency** runs from opaque to 65% with a matte effect. Notepad remembers your choices and adjusts low-contrast text for readability.
+In **Custom Theme**, turn on **Use a custom theme** to set the editor’s background and text colors. Notepad preserves Display P3 colors and lightens or darkens text as needed for readability. In **Editor Transparency**, adjust **Background transparency** from opaque to 65% with any theme.
 
 ## Updates
 
@@ -58,7 +58,7 @@ Notepad runs on macOS 13 Ventura or later. The public disk image is signed with 
 
 ### Install from a disk image
 
-1. Use the download link above, or open the [1.7.3 preview release](https://github.com/kudala-bharani/notepad-for-mac/releases/tag/v1.7.3-preview) and click **Notepad-1.7.3.dmg** under **Assets**.
+1. Use the download link above, or open the [1.7.4 preview release](https://github.com/kudala-bharani/notepad-for-mac/releases/tag/v1.7.4-preview) and click **Notepad-1.7.4.dmg** under **Assets**.
 2. Double-click the `.dmg` in Finder. Drag **Notepad** onto the **Applications** shortcut in the window.
 3. Eject the disk image in Finder, then open **Notepad** from Applications. You can delete the downloaded disk image after that.
 
