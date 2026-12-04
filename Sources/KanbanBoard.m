@@ -49,10 +49,26 @@ static BOOL HasCardText(NSString *text) {
 }
 
 - (BOOL)moveCardAtIndex:(NSUInteger)index fromColumn:(NPKanbanColumn)source toColumn:(NPKanbanColumn)destination {
-    if (source >= NPKanbanColumnCount || destination >= NPKanbanColumnCount || source == destination ||
-        index >= self.columns[source].count) return NO;
-    [self.columns[destination] addObject:self.columns[source][index]];
-    [self.columns[source] removeObjectAtIndex:index];
+    if (destination >= NPKanbanColumnCount || source == destination) return NO;
+    return [self moveCardAtIndex:index fromColumn:source toColumn:destination
+                  insertionIndex:self.columns[destination].count];
+}
+
+- (BOOL)moveCardAtIndex:(NSUInteger)index fromColumn:(NPKanbanColumn)source toColumn:(NPKanbanColumn)destination
+         insertionIndex:(NSUInteger)insertionIndex {
+    if (source >= NPKanbanColumnCount || destination >= NPKanbanColumnCount) return NO;
+    NSMutableArray<NSString *> *sourceCards = self.columns[source];
+    NSMutableArray<NSString *> *destinationCards = self.columns[destination];
+    if (index >= sourceCards.count || insertionIndex > destinationCards.count) return NO;
+
+    if (source == destination) {
+        if (insertionIndex > index) insertionIndex--;
+        if (insertionIndex == index) return NO;
+    }
+
+    NSString *card = sourceCards[index];
+    [sourceCards removeObjectAtIndex:index];
+    [destinationCards insertObject:card atIndex:insertionIndex];
     return YES;
 }
 

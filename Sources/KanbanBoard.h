@@ -15,6 +15,9 @@ typedef NS_ENUM(NSUInteger, NPKanbanColumn) {
 - (BOOL)addCard:(NSString *)text toColumn:(NPKanbanColumn)column;
 - (BOOL)editCardAtIndex:(NSUInteger)index inColumn:(NPKanbanColumn)column text:(NSString *)text;
 - (BOOL)moveCardAtIndex:(NSUInteger)index fromColumn:(NPKanbanColumn)source toColumn:(NPKanbanColumn)destination;
+// The insertion index is a gap in the destination's original order, including the gap after its last card.
+- (BOOL)moveCardAtIndex:(NSUInteger)index fromColumn:(NPKanbanColumn)source toColumn:(NPKanbanColumn)destination
+         insertionIndex:(NSUInteger)insertionIndex;
 - (BOOL)removeCardAtIndex:(NSUInteger)index inColumn:(NPKanbanColumn)column;
 
 + (nullable instancetype)loadFromURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;

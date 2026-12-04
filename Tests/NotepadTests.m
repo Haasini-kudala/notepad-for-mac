@@ -998,6 +998,50 @@ static void TestKanbanRoundTrip(void) {
     puts("PASS Kanban board persistence");
 }
 
+static void TestKanbanReordering(void) {
+    NPKanbanBoard *board = [NPKanbanBoard new];
+    NSArray<NSString *> *toDo = @[@"Repeat", @"Write", @"Repeat", @"Review"];
+    NSArray<NSString *> *doing = @[@"Read", @"Plan"];
+    for (NSString *card in toDo) [board addCard:card toColumn:NPKanbanColumnToDo];
+    for (NSString *card in doing) [board addCard:card toColumn:NPKanbanColumnDoing];
+
+    Expect(![board moveCardAtIndex:1 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnToDo insertionIndex:1] &&
+           ![board moveCardAtIndex:1 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnToDo insertionIndex:2],
+           @"Dropping on either side of a card's existing position does nothing.");
+    Expect(![board moveCardAtIndex:4 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnDoing insertionIndex:0] &&
+           ![board moveCardAtIndex:0 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnDoing insertionIndex:3] &&
+           ![board moveCardAtIndex:0 fromColumn:NPKanbanColumnCount toColumn:NPKanbanColumnDoing insertionIndex:0] &&
+           ![board moveCardAtIndex:0 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnCount insertionIndex:0] &&
+           [[board cardsInColumn:NPKanbanColumnToDo] isEqual:toDo] &&
+           [[board cardsInColumn:NPKanbanColumnDoing] isEqual:doing],
+           @"Invalid card positions, columns, and destination gaps leave the board unchanged.");
+
+    Expect([board moveCardAtIndex:2 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnToDo insertionIndex:0] &&
+           [[board cardsInColumn:NPKanbanColumnToDo] isEqual:@[@"Repeat", @"Repeat", @"Write", @"Review"]],
+           @"Dropping above the first card moves the selected duplicate by its index.");
+    Expect([board moveCardAtIndex:1 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnToDo insertionIndex:4] &&
+           [[board cardsInColumn:NPKanbanColumnToDo] isEqual:@[@"Repeat", @"Write", @"Review", @"Repeat"]],
+           @"Dropping lower in the same column adjusts the destination for removal.");
+    Expect([board moveCardAtIndex:1 fromColumn:NPKanbanColumnToDo toColumn:NPKanbanColumnDoing insertionIndex:1] &&
+           [[board cardsInColumn:NPKanbanColumnToDo] isEqual:@[@"Repeat", @"Review", @"Repeat"]] &&
+           [[board cardsInColumn:NPKanbanColumnDoing] isEqual:@[@"Read", @"Write", @"Plan"]],
+           @"A cross-column drop inserts between the target cards without shifting the gap.");
+    Expect([board moveCardAtIndex:2 fromColumn:NPKanbanColumnDoing toColumn:NPKanbanColumnDone insertionIndex:0] &&
+           [[board cardsInColumn:NPKanbanColumnDone] isEqual:@[@"Plan"]],
+           @"A card dropped into an empty column becomes its first card.");
+
+    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSURL *url = [[NSURL fileURLWithPath:directory isDirectory:YES] URLByAppendingPathComponent:@"kanban.json"];
+    Expect([board writeToURL:url error:NULL], @"The reordered board can be saved.");
+    NPKanbanBoard *reopened = [NPKanbanBoard loadFromURL:url error:NULL];
+    [NSFileManager.defaultManager removeItemAtPath:directory error:NULL];
+    Expect(reopened && [[reopened cardsInColumn:NPKanbanColumnToDo] isEqual:@[@"Repeat", @"Review", @"Repeat"]] &&
+           [[reopened cardsInColumn:NPKanbanColumnDoing] isEqual:@[@"Read", @"Write"]] &&
+           [[reopened cardsInColumn:NPKanbanColumnDone] isEqual:@[@"Plan"]],
+           @"Reopening preserves the order after same-column and cross-column drops.");
+    puts("PASS Kanban reordering");
+}
+
 static BOOL TabIsVisible(NSView *tab, NSScrollView *scroller) {
     NSRect visible = scroller.documentVisibleRect;
     return NSMinX(tab.frame) >= NSMinX(visible) - 0.5 &&
@@ -1530,6 +1574,7 @@ int main(void) {
         TestMarkdownAndSnapshots();
         TestSessionRoundTrip();
         TestKanbanRoundTrip();
+        TestKanbanReordering();
         printf("PASS %lu assertions\n", (unsigned long)assertionCount);
         [window close];
     }
