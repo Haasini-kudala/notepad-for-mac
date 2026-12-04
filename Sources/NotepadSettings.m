@@ -24,8 +24,25 @@ NSString *const NPKanbanEnabledDefaultsKey = @"NotepadKanbanEnabled";
 static NSString *const NPLegacyCustomThemeTransparencyDefaultsKey = @"NotepadCustomThemeTransparency";
 static const CGFloat NPEditorMaximumTransparency = 0.65;
 
+static NSString *const NPDisplayP3 = @"Display P3";
+
+static NSColorSpace *ThemeRGBColorSpace(NSColor *color) {
+    return color.type == NSColorTypeComponentBased && [color.colorSpace isEqual:NSColorSpace.displayP3ColorSpace] ?
+        NSColorSpace.displayP3ColorSpace : NSColorSpace.sRGBColorSpace;
+}
+
+static NSColor *ThemeRGBColor(NSColorSpace *space, CGFloat red, CGFloat green, CGFloat blue) {
+    CGFloat components[] = {red, green, blue, 1};
+    return [NSColor colorWithColorSpace:space components:components count:4];
+}
+
 static NSColor *CustomThemeColor(NSUserDefaults *defaults, NSString *key, CGFloat defaultShade) {
     id stored = [defaults objectForKey:key];
+    NSColorSpace *space = NSColorSpace.sRGBColorSpace;
+    if ([stored isKindOfClass:NSDictionary.class] && [stored[@"space"] isEqual:NPDisplayP3]) {
+        space = NSColorSpace.displayP3ColorSpace;
+        stored = stored[@"components"];
+    }
     if ([stored isKindOfClass:NSArray.class] && [stored count] == 3) {
         CGFloat rgb[3];
         NSUInteger index = 0;
@@ -35,7 +52,7 @@ static NSColor *CustomThemeColor(NSUserDefaults *defaults, NSString *key, CGFloa
             if (!isfinite(component) || component < 0 || component > 1) break;
             rgb[index++] = component;
         }
-        if (index == 3) return [NSColor colorWithSRGBRed:rgb[0] green:rgb[1] blue:rgb[2] alpha:1];
+        if (index == 3) return ThemeRGBColor(space, rgb[0], rgb[1], rgb[2]);
     }
     return [NSColor colorWithSRGBRed:defaultShade green:defaultShade blue:defaultShade alpha:1];
 }
@@ -46,6 +63,65 @@ NSColor *NPCustomThemeBackgroundColor(NSUserDefaults *defaults) {
 
 NSColor *NPCustomThemeTextColor(NSUserDefaults *defaults) {
     return CustomThemeColor(defaults, NPCustomThemeTextDefaultsKey, 0.09);
+}
+
+static CGFloat LinearColorComponent(CGFloat component) {
+    return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4);
+}
+
+static CGFloat SRGBComponent(CGFloat linear) {
+    return linear <= 0.0031308 ? linear * 12.92 : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
+}
+
+static CGFloat ColorLuminance(NSColor *color) {
+    NSColorSpace *space = ThemeRGBColorSpace(color);
+    NSColor *rgb = [color colorUsingColorSpace:space];
+    CGFloat red = LinearColorComponent(rgb.redComponent);
+    CGFloat green = LinearColorComponent(rgb.greenComponent);
+    CGFloat blue = LinearColorComponent(rgb.blueComponent);
+    if ([space isEqual:NSColorSpace.displayP3ColorSpace]) {
+        return 0.228975 * red + 0.691738 * green + 0.079287 * blue;
+    }
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+static NSColor *ContrastingThemeTextColor(NSColor *ink, NSColor *canvas) {
+    CGFloat textLuminance = ColorLuminance(ink);
+    CGFloat backgroundLight = ColorLuminance(canvas) + 0.05;
+    CGFloat darkestLightInk = backgroundLight * 4.5 - 0.05;
+    CGFloat lightestDarkInk = backgroundLight / 4.5 - 0.05;
+    if (textLuminance >= darkestLightInk || textLuminance <= lightestDarkInk) return ink;
+
+    // Interpolate in linear light so the smallest blend reaches the contrast target.
+    CGFloat darken = lightestDarkInk >= 0 ? (textLuminance - lightestDarkInk) / textLuminance : INFINITY;
+    CGFloat lighten = darkestLightInk <= 1 ? (darkestLightInk - textLuminance) / (1 - textLuminance) : INFINITY;
+    CGFloat mix = MIN(darken, lighten);
+    CGFloat offset = darken <= lighten ? 0 : mix;
+    NSColorSpace *space = ThemeRGBColorSpace(ink);
+    NSColor *rgb = [ink colorUsingColorSpace:space];
+    return ThemeRGBColor(space,
+                         SRGBComponent(LinearColorComponent(rgb.redComponent) * (1 - mix) + offset),
+                         SRGBComponent(LinearColorComponent(rgb.greenComponent) * (1 - mix) + offset),
+                         SRGBComponent(LinearColorComponent(rgb.blueComponent) * (1 - mix) + offset));
+}
+
+NSColor *NPReadableThemeTextColor(NSColor *ink, NSColor *canvas, CGFloat transparency) {
+    if (!ink || !canvas) return nil;
+    if (transparency == 0) return ContrastingThemeTextColor(ink, canvas);
+    NSColorSpace *space = ThemeRGBColorSpace(canvas);
+    NSColor *rgb = [canvas colorUsingColorSpace:space];
+    return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        __block NSColor *matte;
+        [appearance performAsCurrentDrawingAppearance:^{
+            matte = [NSColor.windowBackgroundColor colorUsingColorSpace:space];
+        }];
+        if (!matte) return ContrastingThemeTextColor(ink, rgb);
+        CGFloat tint = 1 - transparency;
+        NSColor *estimated = ThemeRGBColor(space, rgb.redComponent * tint + matte.redComponent * transparency,
+            rgb.greenComponent * tint + matte.greenComponent * transparency,
+            rgb.blueComponent * tint + matte.blueComponent * transparency);
+        return ContrastingThemeTextColor(ink, estimated);
+    }];
 }
 
 static CGFloat ConstrainEditorTransparency(CGFloat value) {
@@ -738,7 +814,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     return @[
         SettingsRow(@"paintpalette", @"Use a custom theme", @"Personalize the colors in your notes.", toggle),
         SettingsRow(@"square.fill", @"Background color", @"Choose the color behind your notes.", self.customThemeBackgroundWell),
-        SettingsRow(@"textformat", @"Text color", @"Notepad adjusts low-contrast text colors for readability.", self.customThemeTextWell),
+        SettingsRow(@"textformat", @"Text color", @"Notepad may lighten or darken your color for readability.", self.customThemeTextWell),
     ];
 }
 
@@ -864,10 +940,13 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 }
 
 - (void)changeCustomThemeColor:(NSColorWell *)sender {
-    NSColor *rgb = [sender.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColorSpace *space = ThemeRGBColorSpace(sender.color);
+    NSColor *rgb = [sender.color colorUsingColorSpace:space];
     if (!rgb) return;
-    [self.defaults setObject:@[@(rgb.redComponent), @(rgb.greenComponent), @(rgb.blueComponent)]
-                      forKey:sender.identifier];
+    NSArray<NSNumber *> *components = @[@(rgb.redComponent), @(rgb.greenComponent), @(rgb.blueComponent)];
+    id stored = [space isEqual:NSColorSpace.displayP3ColorSpace] ?
+        @{@"space": NPDisplayP3, @"components": components} : components;
+    [self.defaults setObject:stored forKey:sender.identifier];
     sender.color = sender == self.customThemeBackgroundWell ?
         NPCustomThemeBackgroundColor(self.defaults) : NPCustomThemeTextColor(self.defaults);
     self.settingsChanged();

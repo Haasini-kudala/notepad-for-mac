@@ -39,6 +39,8 @@ extern NSString *const NPKanbanEnabledDefaultsKey;
 void NPRegisterSettingsDefaults(NSUserDefaults *defaults);
 NSColor *NPCustomThemeBackgroundColor(NSUserDefaults *defaults);
 NSColor *NPCustomThemeTextColor(NSUserDefaults *defaults);
+NSColor * _Nullable NPReadableThemeTextColor(NSColor * _Nullable ink, NSColor * _Nullable canvas,
+                                             CGFloat transparency);
 CGFloat NPEditorTransparency(NSUserDefaults *defaults);
 // nil selects Monospaced, an empty name selects System, and other names identify an installed face.
 NSString * _Nullable NPPreferredEditorFontName(NSUserDefaults *defaults);
