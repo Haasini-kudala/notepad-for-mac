@@ -9,35 +9,6 @@
 #import "SessionStore.h"
 #import "TabStrip.h"
 #import <QuartzCore/CALayer.h>
-#include <math.h>
-
-static CGFloat LinearColorComponent(CGFloat component) {
-    return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4);
-}
-
-static CGFloat ColorLuminance(NSColor *color) {
-    NSColor *rgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    return 0.2126 * LinearColorComponent(rgb.redComponent) +
-           0.7152 * LinearColorComponent(rgb.greenComponent) +
-           0.0722 * LinearColorComponent(rgb.blueComponent);
-}
-
-static NSColor *ReadableThemeInk(NSColor *ink, NSColor *canvas, CGFloat transparency) {
-    if (!ink) return nil;
-    return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
-        __block NSColor *matte;
-        [appearance performAsCurrentDrawingAppearance:^{
-            matte = [NSColor.windowBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-        }];
-        NSColor *estimatedBackground = [canvas blendedColorWithFraction:transparency ofColor:matte ?: canvas] ?: canvas;
-        CGFloat backgroundLuminance = ColorLuminance(estimatedBackground);
-        CGFloat inkLuminance = ColorLuminance(ink);
-        CGFloat contrast = (MAX(backgroundLuminance, inkLuminance) + 0.05) /
-                           (MIN(backgroundLuminance, inkLuminance) + 0.05);
-        if (contrast >= 4.5) return ink;
-        return backgroundLuminance >= 0.18 ? NSColor.blackColor : NSColor.whiteColor;
-    }];
-}
 
 @interface NPBackgroundFillView : NSView
 - (void)setColor:(NSColor *)color opacity:(CGFloat)opacity;
@@ -473,7 +444,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         self.customEditorBackground = canvas;
         self.customEditorInk = ink;
         self.editorTransparency = transparency;
-        self.customEditorDisplayInk = ReadableThemeInk(ink, canvas, transparency);
+        self.customEditorDisplayInk = NPReadableThemeTextColor(ink, canvas, transparency);
     }
     self.editorTextSize = NPConstrainEditorTextSize([defaults doubleForKey:NPTextSizeDefaultsKey]);
     self.markdownEnabled = [defaults boolForKey:NPMarkdownDefaultsKey];

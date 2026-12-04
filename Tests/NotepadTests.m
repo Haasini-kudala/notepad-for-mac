@@ -1183,10 +1183,14 @@ static void TestKanbanSetting(void) {
     puts("PASS Kanban board setting");
 }
 
-static BOOL IsOpaqueRGB(NSColor *color, CGFloat red, CGFloat green, CGFloat blue) {
-    NSColor *rgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+static BOOL IsOpaqueRGBInSpace(NSColor *color, NSColorSpace *space, CGFloat red, CGFloat green, CGFloat blue) {
+    NSColor *rgb = [color colorUsingColorSpace:space];
     return rgb && fabs(rgb.redComponent - red) < 0.001 && fabs(rgb.greenComponent - green) < 0.001 &&
            fabs(rgb.blueComponent - blue) < 0.001 && fabs(rgb.alphaComponent - 1) < 0.001;
+}
+
+static BOOL IsOpaqueRGB(NSColor *color, CGFloat red, CGFloat green, CGFloat blue) {
+    return IsOpaqueRGBInSpace(color, NSColorSpace.sRGBColorSpace, red, green, blue);
 }
 
 static void ShowAppearanceSettings(NPSettingsViewController *settings) {
@@ -1264,6 +1268,17 @@ static void TestCustomThemeSettings(void) {
            IsOpaqueRGB(restoredText.color, 0.875, 0.75, 0.625) &&
            fabs(restoredTransparency.doubleValue - 0.35) < 0.001,
            @"Re-enabling the theme restores both colors and retains the independent transparency level.");
+    restoredBackground.color = [NSColor colorWithDisplayP3Red:0 green:1 blue:0 alpha:1];
+    [restoredBackground sendAction:restoredBackground.action to:restoredBackground.target];
+    restoredText.color = [NSColor colorWithDisplayP3Red:0.4 green:0.01 blue:0.5 alpha:1];
+    [restoredText sendAction:restoredText.action to:restoredText.target];
+    [restored refreshWithWordWrap:NO];
+    NSColorSpace *p3 = NSColorSpace.displayP3ColorSpace;
+    Expect(IsOpaqueRGBInSpace(restoredBackground.color, p3, 0, 1, 0) &&
+           IsOpaqueRGBInSpace(NPCustomThemeBackgroundColor(reopened), p3, 0, 1, 0) &&
+           IsOpaqueRGBInSpace(restoredText.color, p3, 0.4, 0.01, 0.5) &&
+           IsOpaqueRGBInSpace(NPCustomThemeTextColor(reopened), p3, 0.4, 0.01, 0.5),
+           @"Display P3 background and text picks survive a settings refresh without sRGB clipping.");
     restoredTransparency.doubleValue = 0;
     [restoredTransparency sendAction:restoredTransparency.action to:restoredTransparency.target];
     Expect(NPEditorTransparency(reopened) == 0, @"The slider can return the editor background to opaque.");
@@ -1281,6 +1296,22 @@ static void TestCustomThemeSettings(void) {
            @"Transparency outside the slider's range is clamped on read.");
     [defaults removePersistentDomainForName:suite];
     puts("PASS custom theme settings");
+}
+
+static void TestCustomThemeContrast(void) {
+    NSColor *red = [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1];
+    NSColor *blue = [NSColor colorWithSRGBRed:0 green:0 blue:1 alpha:1];
+    Expect(IsOpaqueRGB(NPReadableThemeTextColor(red, NSColor.whiteColor, 0), 0.93686, 0, 0),
+           @"Red on white darkens to 4.5:1 and stays red.");
+    Expect(IsOpaqueRGB(NPReadableThemeTextColor(blue, NSColor.blackColor, 0), 0.36684, 0.36684, 1),
+           @"Blue on black lightens to 4.5:1 and stays blue.");
+    Expect(NPReadableThemeTextColor(red, NSColor.blackColor, 0) == red,
+           @"A readable custom color displays exactly as selected.");
+    NSColor *p3Violet = [NSColor colorWithDisplayP3Red:0.4 green:0.01 blue:0.5 alpha:1];
+    NSColor *p3Green = [NSColor colorWithDisplayP3Red:0 green:1 blue:0 alpha:1];
+    Expect(NPReadableThemeTextColor(p3Violet, p3Green, 0) == p3Violet,
+           @"Contrast evaluation keeps an already readable Display P3 color in its original gamut.");
+    puts("PASS custom theme contrast");
 }
 
 static void TestEditorTransparencyMigration(void) {
@@ -1734,6 +1765,7 @@ int main(void) {
         TestSettingsDefaults();
         TestKanbanSetting();
         TestCustomThemeSettings();
+        TestCustomThemeContrast();
         TestEditorTransparencyMigration();
         TestSpellCheckingLifecycle();
         TestChecklistDragSetting();
