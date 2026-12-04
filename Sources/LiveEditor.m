@@ -24,6 +24,29 @@ static BOOL IsList(NPBlockStyle style) {
 }
 
 static const CGFloat TaskHandleGutter = 16;
+static const NSTimeInterval TaskGapDuration = 0.12;
+static const NSTimeInterval TaskSettleDuration = 0.20;
+
+typedef struct {
+    NSRect band;
+    CGFloat offset;
+} NPTaskMotionSlice;
+
+static CGFloat TaskEaseOut(NSTimeInterval start, NSTimeInterval duration) {
+    if (!start) return 1;
+    CGFloat time = MIN(1, (NSProcessInfo.processInfo.systemUptime - start) / duration);
+    CGFloat remaining = 1 - time;
+    return 1 - remaining * remaining * remaining;
+}
+
+// Gap slices always touch the dragged band. Their overlap consumes one end of each slice.
+static NSRect TaskBandWithoutOverlap(NSRect band, NSRect overlap) {
+    if (NSIsEmptyRect(overlap)) return band;
+    if (NSMinY(overlap) == NSMinY(band)) {
+        return NSMakeRect(NSMinX(band), NSMaxY(overlap), NSWidth(band), NSMaxY(band) - NSMaxY(overlap));
+    }
+    return NSMakeRect(NSMinX(band), NSMinY(band), NSWidth(band), NSMinY(overlap) - NSMinY(band));
+}
 
 static NSRect TaskHandleRect(NSRect box) {
     return NSMakeRect(NSMinX(box) - TaskHandleGutter, NSMinY(box), 13, NSHeight(box));
@@ -85,6 +108,18 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 @property (nonatomic) NSUInteger taskDropParagraph;
 @property (nonatomic) BOOL taskDropAfter;
 @property (nonatomic) NSRect taskDropIndicator;
+@property (nonatomic) CGFloat taskDragStart;
+@property (nonatomic) NSRect taskDragBand;
+@property (nonatomic) CGFloat taskDragOffset;
+@property (nonatomic) NSRect taskGapBand;
+@property (nonatomic) NSRect previousTaskGapBand;
+@property (nonatomic) NSTimeInterval taskGapStarted;
+@property (nonatomic) NSRect taskMotionBand;
+@property (nonatomic) CGFloat taskMotionOffset;
+@property (nonatomic) NSRect taskMotionNeighborBand;
+@property (nonatomic) CGFloat taskMotionNeighborOffset;
+@property (nonatomic) NSTimeInterval taskMotionStarted;
+@property (nonatomic, strong) NSTimer *taskAnimationTimer;
 @property (nonatomic) BOOL sortCompletedTasks;
 @property (nonatomic) NPBlockStyle trailingBlock;
 @property (nonatomic) NSUInteger trailingListLevel;
@@ -448,6 +483,7 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 
 - (void)didChangeText {
     if (self.draggedTaskLocation) [self clearTaskDrag];
+    [self clearTaskMotion];
     [self restyleDocument];
     [super didChangeText];
 }
@@ -485,11 +521,20 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     NSRange selection;
     NPBlockStyle trailing;
     NSUInteger level;
+    NSUInteger toggledLocation;
     NSAttributedString *replacement = NPTaskListByToggling(self.textStorage, self.trailingBlock, self.trailingListLevel,
-        self.selectedRange, paragraph.location, self.sortCompletedTasks, &replacementRange, &selection, &trailing, &level);
+        self.selectedRange, paragraph.location, self.sortCompletedTasks, &replacementRange, &selection, &trailing, &level,
+        &toggledLocation);
     if (!replacement) return;
-    [self replaceRange:replacementRange withAttributedText:replacement trailingBlock:trailing listLevel:level
-              selection:selection actionName:@"Toggle Checkbox"];
+    NSRect originalBand = NSZeroRect;
+    if (self.sortCompletedTasks && toggledLocation != NSNotFound && toggledLocation != paragraph.location &&
+        [self shouldAnimateTaskMoves]) {
+        originalBand = [self taskUnitBandAtLocation:paragraph.location];
+    }
+    if ([self replaceRange:replacementRange withAttributedText:replacement trailingBlock:trailing listLevel:level
+                 selection:selection actionName:@"Toggle Checkbox"] && !NSIsEmptyRect(originalBand)) {
+        [self animateTaskAtLocation:toggledLocation fromBand:originalBand moveNeighbors:YES];
+    }
 }
 
 - (void)toggleTaskAtSelection {
@@ -722,6 +767,14 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 }
 
 - (void)cancelOperation:(id)sender {
+    if (self.draggedTaskLocation) {
+        NSUInteger source = self.draggedTaskLocation.unsignedIntegerValue;
+        NSRect lifted = NSOffsetRect(self.taskDragBand, 0, self.taskDragOffset);
+        [self clearTaskDrag];
+        [self animateTaskAtLocation:source fromBand:lifted moveNeighbors:NO];
+        [NSCursor.openHandCursor set];
+        return;
+    }
     if (![self endPairedTyping]) [super cancelOperation:sender];
 }
 
@@ -988,6 +1041,18 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
+    if (NSIsEmptyRect(self.taskDragBand) && NSIsEmptyRect(self.taskMotionBand)) {
+        [self drawEditorContentInRect:dirtyRect];
+    } else {
+        [self drawTaskMotionInRect:dirtyRect];
+    }
+    if (NSIntersectsRect(self.taskDropIndicator, dirtyRect)) {
+        [NSColor.controlAccentColor setFill];
+        NSRectFill(self.taskDropIndicator);
+    }
+}
+
+- (void)drawEditorContentInRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
     if (!self.markdownEnabled && !self.checkboxesEnabled) return;
     NSLayoutManager *layout = self.layoutManager;
@@ -1021,10 +1086,76 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
             else [self drawListMarker:trailing inLine:line atPosition:text.length origin:origin];
         }
     }
-    if (NSIntersectsRect(self.taskDropIndicator, dirtyRect)) {
-        [NSColor.controlAccentColor setFill];
-        NSRectFill(self.taskDropIndicator);
+}
+
+- (void)drawTaskSlice:(NPTaskMotionSlice)slice dirtyRect:(NSRect)dirtyRect lifted:(BOOL)lifted {
+    NSRect frame = NSOffsetRect(slice.band, 0, slice.offset);
+    NSRect display = NSIntersectionRect(frame, dirtyRect);
+    if (NSIsEmptyRect(display)) return;
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(display);
+    // Give the lifted row a surface even when the editor uses a clear background.
+    if (lifted && !self.drawsBackground) {
+        NSColor *canvas = self.backgroundColor;
+        if (canvas.alphaComponent == 0) canvas = NSColor.textBackgroundColor;
+        [[canvas colorWithAlphaComponent:0.94] setFill];
+        NSRectFillUsingOperation(display, NSCompositingOperationSourceOver);
     }
+    NSAffineTransform *translation = [NSAffineTransform transform];
+    [translation translateXBy:0 yBy:slice.offset];
+    [translation concat];
+    [self drawEditorContentInRect:NSOffsetRect(display, 0, -slice.offset)];
+    if (lifted) {
+        [[NSColor.controlAccentColor colorWithAlphaComponent:0.65] setFill];
+        NSRectFill(NSMakeRect(NSMinX(slice.band), NSMinY(slice.band), 2, NSHeight(slice.band)));
+    }
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+- (void)drawTaskMotionInRect:(NSRect)dirtyRect {
+    dirtyRect = NSIntersectionRect(dirtyRect, self.visibleRect);
+    if (NSIsEmptyRect(dirtyRect)) return;
+    if (self.drawsBackground) {
+        [self.backgroundColor setFill];
+        NSRectFill(dirtyRect);
+    }
+
+    NPTaskMotionSlice neighbors[3];
+    NSUInteger count = 0;
+    BOOL dragging = !NSIsEmptyRect(self.taskDragBand);
+    NPTaskMotionSlice item;
+    if (dragging) {
+        NSRect previous = self.previousTaskGapBand;
+        NSRect next = self.taskGapBand;
+        NSRect common = NSIntersectionRect(previous, next);
+        CGFloat height = NSHeight(self.taskDragBand);
+        CGFloat previousOffset = NSMinY(previous) < NSMinY(self.taskDragBand) ? height : -height;
+        CGFloat nextOffset = NSMinY(next) < NSMinY(self.taskDragBand) ? height : -height;
+        CGFloat progress = TaskEaseOut(self.taskGapStarted, TaskGapDuration);
+        neighbors[count++] = (NPTaskMotionSlice){common, nextOffset};
+        neighbors[count++] = (NPTaskMotionSlice){TaskBandWithoutOverlap(previous, common), previousOffset * (1 - progress)};
+        neighbors[count++] = (NPTaskMotionSlice){TaskBandWithoutOverlap(next, common), nextOffset * progress};
+        item = (NPTaskMotionSlice){self.taskDragBand, self.taskDragOffset};
+    } else {
+        CGFloat remaining = 1 - TaskEaseOut(self.taskMotionStarted, TaskSettleDuration);
+        neighbors[count++] = (NPTaskMotionSlice){self.taskMotionNeighborBand, self.taskMotionNeighborOffset * remaining};
+        item = (NPTaskMotionSlice){self.taskMotionBand, self.taskMotionOffset * remaining};
+    }
+
+    NSBezierPath *stationary = [NSBezierPath bezierPathWithRect:dirtyRect];
+    stationary.windingRule = NSWindingRuleEvenOdd;
+    [stationary appendBezierPathWithRect:NSIntersectionRect(dirtyRect, item.band)];
+    for (NSUInteger i = 0; i < count; i++) {
+        [stationary appendBezierPathWithRect:NSIntersectionRect(dirtyRect, neighbors[i].band)];
+    }
+    [NSGraphicsContext saveGraphicsState];
+    [stationary addClip];
+    [self drawEditorContentInRect:dirtyRect];
+    [NSGraphicsContext restoreGraphicsState];
+    for (NSUInteger i = 0; i < count; i++) {
+        [self drawTaskSlice:neighbors[i] dirtyRect:dirtyRect lifted:NO];
+    }
+    [self drawTaskSlice:item dirtyRect:dirtyRect lifted:dragging];
 }
 
 - (void)drawQuoteRuleFrom:(CGFloat)top to:(CGFloat)bottom origin:(NSPoint)origin {
@@ -1226,10 +1357,113 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     [self setNeedsDisplayInRect:line];
 }
 
+- (BOOL)shouldAnimateTaskMoves {
+    return self.window && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
+- (NSRect)taskUnitBandAtLocation:(NSUInteger)location {
+    NSString *text = self.string;
+    NSRange paragraph = ParagraphAt(text, location);
+    NSUInteger level = [self listLevelForParagraph:paragraph];
+    NSUInteger end = NSMaxRange(paragraph);
+    while (end < text.length) {
+        NSRange child = ParagraphAt(text, end);
+        if (!IsList([self semanticBlockForParagraph:child]) || [self listLevelForParagraph:child] <= level) break;
+        end = NSMaxRange(child);
+    }
+
+    NSLayoutManager *layout = self.layoutManager;
+    [layout ensureLayoutForCharacterRange:NSMakeRange(paragraph.location, end - paragraph.location)];
+    NSRect first = paragraph.length ? [layout lineFragmentRectForGlyphAtIndex:[layout glyphIndexForCharacterAtIndex:paragraph.location]
+                                                             effectiveRange:NULL] : [self trailingListLine];
+    NSRect last = paragraph.length ? [layout lineFragmentRectForGlyphAtIndex:[layout glyphIndexForCharacterAtIndex:end - 1]
+                                                            effectiveRange:NULL] : first;
+    if (end == text.length && !ParagraphAt(text, end).length && IsList(self.trailingBlock) && self.trailingListLevel > level) {
+        last = [self trailingListLine];
+    }
+    NSRect visible = self.visibleRect;
+    return NSMakeRect(NSMinX(visible), self.textContainerOrigin.y + NSMinY(first), NSWidth(visible),
+                      NSMaxY(last) - NSMinY(first));
+}
+
+- (void)stopIdleTaskTimer {
+    if (self.taskGapStarted || self.taskMotionStarted) return;
+    [self.taskAnimationTimer invalidate];
+    self.taskAnimationTimer = nil;
+}
+
+- (void)startTaskTimer {
+    if (self.taskAnimationTimer) return;
+    __weak NPLiveEditor *editor = self;
+    self.taskAnimationTimer = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *timer) {
+        NPLiveEditor *view = editor;
+        if (!view) {
+            [timer invalidate];
+            return;
+        }
+        if (TaskEaseOut(view.taskGapStarted, TaskGapDuration) == 1) {
+            view.previousTaskGapBand = view.taskGapBand;
+            view.taskGapStarted = 0;
+        }
+        if (view.taskMotionStarted && TaskEaseOut(view.taskMotionStarted, TaskSettleDuration) == 1) {
+            [view clearTaskMotion];
+        }
+        [view setNeedsDisplayInRect:view.visibleRect];
+        [view stopIdleTaskTimer];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.taskAnimationTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)clearTaskMotion {
+    if (NSIsEmptyRect(self.taskMotionBand)) return;
+    self.taskMotionBand = NSZeroRect;
+    self.taskMotionNeighborBand = NSZeroRect;
+    self.taskMotionOffset = 0;
+    self.taskMotionNeighborOffset = 0;
+    self.taskMotionStarted = 0;
+    [self stopIdleTaskTimer];
+    [self setNeedsDisplayInRect:self.visibleRect];
+}
+
+- (void)animateTaskAtLocation:(NSUInteger)location fromBand:(NSRect)original moveNeighbors:(BOOL)moveNeighbors {
+    if (NSIsEmptyRect(original) || ![self shouldAnimateTaskMoves]) return;
+    NSRect destination = [self taskUnitBandAtLocation:location];
+    CGFloat offset = NSMinY(original) - NSMinY(destination);
+    CGFloat visibleHeight = NSHeight(self.visibleRect);
+    if (fabs(offset) < 0.5 || visibleHeight <= 0 || NSIsEmptyRect(destination)) return;
+    self.taskMotionBand = destination;
+    self.taskMotionOffset = MAX(-visibleHeight, MIN(visibleHeight, offset));
+    if (moveNeighbors) {
+        CGFloat start = offset > 0 ? NSMaxY(destination) : NSMinY(original);
+        CGFloat end = offset > 0 ? NSMaxY(original) : NSMinY(destination);
+        self.taskMotionNeighborBand = NSMakeRect(NSMinX(destination), start, NSWidth(destination), MAX(0, end - start));
+        CGFloat rowHeight = MIN(visibleHeight, NSHeight(original));
+        self.taskMotionNeighborOffset = offset > 0 ? -rowHeight : rowHeight;
+    }
+    self.taskMotionStarted = NSProcessInfo.processInfo.systemUptime;
+    [self setNeedsDisplayInRect:self.visibleRect];
+    [self startTaskTimer];
+}
+
+- (void)updateTaskGap:(NSRect)band {
+    if (NSEqualRects(self.taskGapBand, band)) return;
+    self.previousTaskGapBand = self.taskGapBand;
+    self.taskGapBand = band;
+    self.taskGapStarted = NSProcessInfo.processInfo.systemUptime;
+    [self startTaskTimer];
+}
+
 - (void)clearTaskDrag {
+    if (!NSIsEmptyRect(self.taskDragBand)) [self setNeedsDisplayInRect:self.visibleRect];
     self.draggedTaskLocation = nil;
     self.taskDropParagraph = NSNotFound;
     self.taskDropIndicator = NSZeroRect;
+    self.taskDragBand = NSZeroRect;
+    self.taskDragOffset = 0;
+    self.taskGapBand = NSZeroRect;
+    self.previousTaskGapBand = NSZeroRect;
+    self.taskGapStarted = 0;
+    [self stopIdleTaskTimer];
 }
 
 - (void)showTaskDropAtPoint:(NSPoint)point {
@@ -1239,7 +1473,10 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     self.taskDropParagraph = target;
     self.taskDropAfter = after;
     self.taskDropIndicator = NSZeroRect;
-    if (target == NSNotFound) return;
+    if (target == NSNotFound) {
+        [self updateTaskGap:NSZeroRect];
+        return;
+    }
 
     NSUInteger source = self.draggedTaskLocation.unsignedIntegerValue;
     NSUInteger boundary = NSNotFound;
@@ -1248,7 +1485,10 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     NSUInteger level;
     NPTaskListByMoving(self.textStorage, self.trailingBlock, self.trailingListLevel, self.selectedRange,
                        source, target, after, self.sortCompletedTasks, &range, &selection, &trailing, &level, &boundary);
-    if (boundary == NSNotFound) return;
+    if (boundary == NSNotFound) {
+        [self updateTaskGap:NSZeroRect];
+        return;
+    }
     NSLayoutManager *layout = self.layoutManager;
     NSRect fragment;
     if (target == self.string.length) {
@@ -1258,6 +1498,13 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
         fragment = [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
     }
     CGFloat y = self.textContainerOrigin.y + (after ? NSMaxY(fragment) : NSMinY(fragment));
+    NSRect dragged = self.taskDragBand;
+    if (!NSIsEmptyRect(dragged)) {
+        CGFloat start = MIN(y, NSMaxY(dragged));
+        CGFloat end = MAX(y, NSMinY(dragged));
+        [self updateTaskGap:NSMakeRect(NSMinX(dragged), start, NSWidth(dragged), MAX(0, end - start))];
+        return;
+    }
     NSRect handle = [self taskDragHandleForParagraph:ParagraphAt(self.string, source) origin:self.textContainerOrigin];
     CGFloat left = MAX(NSMinX(self.visibleRect), NSMinX(handle));
     CGFloat width = MAX(0, NSMaxX(self.visibleRect) - left - 10);
@@ -1323,14 +1570,22 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 }
 
 - (void)setFrameSize:(NSSize)newSize {
-    BOOL sizeChanged = !NSEqualSizes(self.frame.size, newSize);
+    NSSize previous = self.frame.size;
+    BOOL sizeChanged = !NSEqualSizes(previous, newSize);
+    if (previous.width != newSize.width) {
+        [self clearTaskDrag];
+        [self clearTaskMotion];
+    }
     [super setFrameSize:newSize];
     if (sizeChanged && self.checkboxesEnabled) [self.window invalidateCursorRectsForView:self];
 }
 
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
-    if (!self.window && self.draggedTaskLocation) [self clearTaskDrag];
+    if (!self.window) {
+        [self clearTaskDrag];
+        [self clearTaskMotion];
+    }
     [self checkOpenNoteSpelling];
 }
 
@@ -1342,11 +1597,13 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
+    [self clearTaskMotion];
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     NSUInteger grip = [self taskDragSourceAtPoint:point];
     if (grip != NSNotFound && self.isEditable && !self.hasMarkedText && event.clickCount == 1) {
         [self clearTaskDrag];
         self.draggedTaskLocation = @(grip);
+        self.taskDragStart = point.y;
         [NSCursor.closedHandCursor set];
         return;
     }
@@ -1361,7 +1618,16 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
         return;
     }
     [self autoscroll:event];
-    [self showTaskDropAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+    if (!self.draggedTaskLocation) return;
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    if ([self shouldAnimateTaskMoves]) {
+        if (NSIsEmptyRect(self.taskDragBand)) {
+            self.taskDragBand = [self taskUnitBandAtLocation:self.draggedTaskLocation.unsignedIntegerValue];
+        }
+        self.taskDragOffset = point.y - self.taskDragStart;
+        [self setNeedsDisplayInRect:self.visibleRect];
+    }
+    [self showTaskDropAtPoint:point];
 }
 
 - (void)mouseUp:(NSEvent *)event {
@@ -1373,23 +1639,28 @@ static void SetListLevel(NSMutableAttributedString *text, NSUInteger level) {
     BOOL after = NO;
     NSUInteger target = [self taskDropTargetAtPoint:point insertAfter:&after];
     NSUInteger source = self.draggedTaskLocation.unsignedIntegerValue;
+    NSRect lifted = NSOffsetRect(self.taskDragBand, 0, self.taskDragOffset);
     [self clearTaskDrag];
     if (![self setTaskControlCursorAtPoint:point]) {
         NSCursor *cursor = NSPointInRect(point, self.visibleRect) ? NSCursor.IBeamCursor : NSCursor.arrowCursor;
         [cursor set];
     }
-    if (target == NSNotFound) return;
 
-    NPBlockStyle trailing = self.trailingBlock;
-    NSUInteger level = self.trailingListLevel;
-    NSRange selection = self.selectedRange;
-    NSRange range = NSMakeRange(0, 0);
-    NSAttributedString *replacement = NPTaskListByMoving(self.textStorage, trailing, level, selection,
-        source, target, after, self.sortCompletedTasks, &range, &selection, &trailing, &level, NULL);
-    if (replacement) {
-        [self replaceRange:range withAttributedText:replacement trailingBlock:trailing listLevel:level
-                 selection:selection actionName:@"Reorder Checklist Item"];
+    NSUInteger destination = source;
+    if (target != NSNotFound) {
+        NPBlockStyle trailing = self.trailingBlock;
+        NSUInteger level = self.trailingListLevel;
+        NSRange selection = self.selectedRange;
+        NSRange range = NSMakeRange(0, 0);
+        NSUInteger movedLocation;
+        NSAttributedString *replacement = NPTaskListByMovingWithLocation(self.textStorage, trailing, level, selection,
+            source, target, after, self.sortCompletedTasks, &range, &selection, &trailing, &level, NULL, &movedLocation);
+        if (replacement && [self replaceRange:range withAttributedText:replacement trailingBlock:trailing listLevel:level
+                                    selection:selection actionName:@"Reorder Checklist Item"]) {
+            destination = movedLocation;
+        }
     }
+    [self animateTaskAtLocation:destination fromBand:lifted moveNeighbors:NO];
 }
 
 - (BOOL)toggleTaskAtPoint:(NSPoint)point origin:(NSPoint)origin {

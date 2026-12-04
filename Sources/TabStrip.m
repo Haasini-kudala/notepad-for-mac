@@ -1,4 +1,5 @@
 #import "TabStrip.h"
+#import <QuartzCore/CALayer.h>
 
 @interface NPTabScroller : NSScrollView
 @end
@@ -26,6 +27,14 @@
     NSArray<NSView *> *_utilityTabs;
     __weak NSView *_selectedTab;
     __weak NSView *_draggedTab;
+    __weak NSView *_liftedTab;
+    CGFloat _originalTabZPosition;
+    NSArray<NSView *> *_dragTabs;
+    NSArray<NSValue *> *_dragFrames;
+    NSUInteger _dragSourceIndex;
+    NSUInteger _previewDestination;
+    NSUInteger _dragGeneration;
+    CGFloat _dragGrabOffset;
     NSBox *_insertionIndicator;
     NSTimer *_dragTimer;
     NSPoint _dragPoint;
@@ -39,6 +48,7 @@
         _scroller.drawsBackground = NO;
         _scroller.autohidesScrollers = YES;
         _scroller.documentView = [[NSView alloc] initWithFrame:NSZeroRect];
+        _scroller.documentView.wantsLayer = YES;
         [self addSubview:_scroller];
         [self addSubview:button];
         NSImage *chevron = [NSImage imageWithSystemSymbolName:@"chevron.down" accessibilityDescription:@"All Tabs"];
@@ -76,7 +86,6 @@
 
 - (void)setShowsTabsInSidebar:(BOOL)showsTabsInSidebar {
     if (_showsTabsInSidebar == showsTabsInSidebar) return;
-    [self cancelTabDrag];
     _showsTabsInSidebar = showsTabsInSidebar;
     _scroller.hasVerticalScroller = showsTabsInSidebar;
     [self invalidateIntrinsicContentSize];
@@ -94,11 +103,34 @@
     [_dragTimer invalidate];
 }
 
-- (void)cancelTabDrag {
+- (void)clearTabDrag {
     [_dragTimer invalidate];
     _dragTimer = nil;
     _draggedTab = nil;
+    _dragTabs = nil;
+    _dragFrames = nil;
     _insertionIndicator.hidden = YES;
+}
+
+- (void)lowerLiftedTab {
+    _liftedTab.layer.zPosition = _originalTabZPosition;
+    [_liftedTab setNeedsDisplay:YES];
+    _liftedTab = nil;
+}
+
+- (void)cancelTabDrag {
+    if (_liftedTab) {
+        _dragGeneration++;
+        for (NSView *tab in self.tabDocument.subviews) {
+            [tab.layer removeAnimationForKey:@"position"];
+        }
+        for (NSUInteger i = 0; i < _dragTabs.count; i++) {
+            NSView *tab = _dragTabs[i];
+            if (tab.superview == self.tabDocument) tab.frame = _dragFrames[i].rectValue;
+        }
+        [self lowerLiftedTab];
+    }
+    [self clearTabDrag];
 }
 
 - (NSRect)visibleTabRow {
@@ -112,30 +144,110 @@
     if (!NSPointInRect(point, dropArea) || NSPointInRect(point, _newTabButton.frame) ||
         (!_allTabsButton.hidden && NSPointInRect(point, _allTabsButton.frame))) return NSNotFound;
     CGFloat documentX = [self.tabDocument convertPoint:point fromView:self].x;
+    // Hit-test the original slots so moving a neighbor cannot move the drop threshold.
+    NSArray<NSView *> *tabs = _dragTabs ?: self.tabDocument.subviews;
     NSUInteger index = 0;
-    for (NSView *tab in self.tabDocument.subviews) {
-        if ([_utilityTabs containsObject:tab] || documentX < NSMidX(tab.frame)) break;
+    for (NSView *tab in tabs) {
+        NSRect originalFrame = _dragFrames ? _dragFrames[index].rectValue : tab.frame;
+        if ([_utilityTabs containsObject:tab] || documentX < NSMidX(originalFrame)) break;
         index++;
     }
     return index;
 }
 
-- (void)updateDropIndicator {
-    NSUInteger index = [self insertionIndexAtPoint:_dragPoint];
-    NSArray<NSView *> *tabs = self.tabDocument.subviews;
-    if (index == NSNotFound || !tabs.count) {
-        _insertionIndicator.hidden = YES;
-        return;
+- (BOOL)usesReducedTabMotion {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
+- (NSUInteger)destinationForInsertionIndex:(NSUInteger)insertionIndex {
+    if (insertionIndex == NSNotFound) return _dragSourceIndex;
+    return insertionIndex > _dragSourceIndex ? insertionIndex - 1 : insertionIndex;
+}
+
+- (NSArray<NSView *> *)previewOrderForDestination:(NSUInteger)destination {
+    if (destination == _dragSourceIndex) return _dragTabs;
+    NSMutableArray<NSView *> *order = [_dragTabs mutableCopy];
+    NSView *tab = order[_dragSourceIndex];
+    [order removeObjectAtIndex:_dragSourceIndex];
+    [order insertObject:tab atIndex:destination];
+    return order;
+}
+
+- (void)placeTabs:(NSArray<NSView *> *)tabs inFrames:(NSArray<NSValue *> *)frames excluding:(NSView *)excluded
+          animated:(BOOL)animated completion:(void (^)(void))completion {
+    void (^place)(void) = ^{
+        for (NSUInteger i = 0; i < tabs.count; i++) {
+            NSView *tab = tabs[i];
+            NSRect frame = frames[i].rectValue;
+            if (tab == excluded || NSEqualRects(tab.frame, frame)) continue;
+            if (animated) [[tab animator] setFrame:frame];
+            else tab.frame = frame;
+        }
+    };
+    if (animated) {
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = 0.14;
+            place();
+        } completionHandler:completion];
+    } else {
+        place();
+        if (completion) completion();
     }
-    CGFloat boundary = index < tabs.count ? NSMinX(tabs[index].frame) - 1.5 : NSMaxX(tabs.lastObject.frame);
-    CGFloat x = [self convertPoint:NSMakePoint(boundary, 0) fromView:self.tabDocument].x;
+}
+
+- (void)showReducedMotionIndicatorAtDestination:(NSUInteger)destination {
+    NSRect slot = _dragFrames[destination].rectValue;
+    CGFloat x = [self convertPoint:NSMakePoint(NSMinX(slot) - 1.5, 0) fromView:self.tabDocument].x;
     NSRect row = [self visibleTabRow];
     x = MAX(NSMinX(row) + 1, MIN(NSMaxX(row) - 1, x));
     _insertionIndicator.frame = NSMakeRect(x - 1, NSMinY(row) + 3, 2, MAX(0, NSHeight(row) - 6));
     _insertionIndicator.hidden = NO;
 }
 
+- (void)beginTabDrag:(NSView *)tab atPoint:(NSPoint)point {
+    if (!tab || self.showsTabsInSidebar || tab.superview != self.tabDocument || [_utilityTabs containsObject:tab]) return;
+    [self cancelTabDrag];
+    _dragTabs = self.tabDocument.subviews;
+    NSMutableArray<NSValue *> *frames = [NSMutableArray arrayWithCapacity:_dragTabs.count];
+    for (NSView *view in _dragTabs) [frames addObject:[NSValue valueWithRect:view.frame]];
+    _dragFrames = [frames copy];
+    _dragSourceIndex = [_dragTabs indexOfObjectIdenticalTo:tab];
+    _previewDestination = _dragSourceIndex;
+    _draggedTab = tab;
+    _liftedTab = tab;
+    _originalTabZPosition = tab.layer.zPosition;
+    tab.layer.zPosition = _originalTabZPosition + 1;
+    [tab setNeedsDisplay:YES];
+    _dragGrabOffset = [self.tabDocument convertPoint:point fromView:self].x - NSMinX(tab.frame);
+    __weak NPTabStrip *strip = self;
+    _dragTimer = [NSTimer timerWithTimeInterval:1.0 / 30 repeats:YES block:^(NSTimer *timer) {
+        [strip scrollDuringTabDrag];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_dragTimer forMode:NSRunLoopCommonModes];
+    [self updateTabDragAtPoint:point];
+}
+
+- (void)updateTabDragAtPoint:(NSPoint)point {
+    NSView *tab = _draggedTab;
+    if (!tab) return;
+    _dragPoint = point;
+    NSUInteger insertionIndex = [self insertionIndexAtPoint:point];
+    NSUInteger destination = [self destinationForInsertionIndex:insertionIndex];
+    BOOL reducedMotion = [self usesReducedTabMotion];
+    if (_previewDestination != destination) {
+        _previewDestination = destination;
+        [self placeTabs:[self previewOrderForDestination:destination] inFrames:_dragFrames excluding:tab
+                animated:!reducedMotion completion:nil];
+    }
+    NSRect frame = _dragFrames[_dragSourceIndex].rectValue;
+    frame.origin.x = [self.tabDocument convertPoint:point fromView:self].x - _dragGrabOffset;
+    tab.frame = frame;
+    _insertionIndicator.hidden = YES;
+    if (reducedMotion && insertionIndex != NSNotFound) [self showReducedMotionIndicatorAtDestination:destination];
+}
+
 - (void)scrollDuringTabDrag {
+    if (!_draggedTab) return;
     NSRect row = [self visibleTabRow];
     if (!NSPointInRect(_dragPoint, row)) return;
     const CGFloat edge = 20, step = 12;
@@ -148,41 +260,58 @@
     bounds.origin.x += delta;
     [clip scrollToPoint:[clip constrainBoundsRect:bounds].origin];
     [_scroller reflectScrolledClipView:clip];
-    [self updateDropIndicator];
+    [self updateTabDragAtPoint:_dragPoint];
+}
+
+- (void)settleTabDragAtInsertionIndex:(NSUInteger)insertionIndex {
+    NSView *tab = _draggedTab;
+    if (!tab) return;
+    NSUInteger destination = [self destinationForInsertionIndex:insertionIndex];
+    NSArray<NSView *> *original = _dragTabs;
+    NSArray<NSValue *> *frames = _dragFrames;
+    NSArray<NSView *> *reordered = [self previewOrderForDestination:destination];
+    BOOL changesOrder = destination != _dragSourceIndex;
+    NSUInteger generation = _dragGeneration;
+    [self clearTabDrag];
+    BOOL moved = changesOrder && self.reorderTab && self.reorderTab(tab, insertionIndex);
+    if (![self.tabDocument.subviews isEqualToArray:original]) {
+        if (generation == _dragGeneration) [self fitTabs];
+        return;
+    }
+    NSArray<NSView *> *order = moved ? reordered : original;
+    if (moved) self.tabDocument.subviews = order;
+    if (generation != _dragGeneration) {
+        [self fitTabs];
+        return;
+    }
+    __weak NPTabStrip *strip = self;
+    [self placeTabs:order inFrames:frames excluding:nil animated:![self usesReducedTabMotion] completion:^{
+        NPTabStrip *current = strip;
+        if (current && current->_dragGeneration == generation) [current lowerLiftedTab];
+    }];
+}
+
+- (void)finishTabDragAtPoint:(NSPoint)point {
+    [self settleTabDragAtInsertionIndex:[self insertionIndexAtPoint:point]];
 }
 
 - (void)handleTabDrag:(NSPanGestureRecognizer *)pan {
-    if (self.showsTabsInSidebar) return;
     NSView *tab = pan.view.superview;
+    if (pan.state == NSGestureRecognizerStateBegan) {
+        [self beginTabDrag:tab atPoint:[pan locationInView:self]];
+        return;
+    }
+    if (!tab || tab != _draggedTab) return;
     switch (pan.state) {
-        case NSGestureRecognizerStateBegan: {
-            if (tab.superview != self.tabDocument) return;
-            [self cancelTabDrag];
-            _draggedTab = tab;
-            __weak NPTabStrip *strip = self;
-            _dragTimer = [NSTimer timerWithTimeInterval:1.0 / 30 repeats:YES block:^(NSTimer *timer) {
-                [strip scrollDuringTabDrag];
-            }];
-            [NSRunLoop.mainRunLoop addTimer:_dragTimer forMode:NSRunLoopCommonModes];
-            _dragPoint = [pan locationInView:self];
-            [self updateDropIndicator];
-            break;
-        }
         case NSGestureRecognizerStateChanged:
-            if (tab != _draggedTab) return;
-            _dragPoint = [pan locationInView:self];
-            [self updateDropIndicator];
+            [self updateTabDragAtPoint:[pan locationInView:self]];
             break;
-        case NSGestureRecognizerStateEnded: {
-            if (tab != _draggedTab) return;
-            NSUInteger index = [self insertionIndexAtPoint:[pan locationInView:self]];
-            [self cancelTabDrag];
-            if (index != NSNotFound && self.reorderTab) self.reorderTab(tab, index);
+        case NSGestureRecognizerStateEnded:
+            [self finishTabDragAtPoint:[pan locationInView:self]];
             break;
-        }
         case NSGestureRecognizerStateCancelled:
         case NSGestureRecognizerStateFailed:
-            if (tab == _draggedTab) [self cancelTabDrag];
+            [self settleTabDragAtInsertionIndex:NSNotFound];
             break;
         default:
             break;
@@ -206,6 +335,7 @@
 }
 
 - (void)fitTabs {
+    [self cancelTabDrag];
     if (self.showsTabsInSidebar) [self fitSidebarTabs];
     else [self fitTopTabs];
     if (_selectedTab.superview == self.tabDocument) [self.tabDocument scrollRectToVisible:_selectedTab.frame];

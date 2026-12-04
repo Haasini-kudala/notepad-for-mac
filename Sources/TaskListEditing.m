@@ -137,7 +137,9 @@ static NSAttributedString *EditTaskList(NSAttributedString *document, NPBlockSty
                                         NSUInteger targetParagraphLocation, NPTaskListEdit edit,
                                         NPTaskMove *move,
                                         NSRange *replacementRange, NSRange *newSelection,
-                                        NPBlockStyle *newTrailingBlock, NSUInteger *newTrailingListLevel) {
+                                        NPBlockStyle *newTrailingBlock, NSUInteger *newTrailingListLevel,
+                                        NSUInteger *updatedTaskLocation) {
+    if (updatedTaskLocation) *updatedTaskLocation = NSNotFound;
     *newTrailingBlock = trailingBlock;
     *newTrailingListLevel = trailingListLevel;
     selection.location = MIN(selection.location, document.length);
@@ -254,6 +256,9 @@ static NSAttributedString *EditTaskList(NSAttributedString *document, NPBlockSty
     for (NSUInteger position = 0; position < ordered.count; position++) {
         NPTaskUnit *unit = ordered[position];
         unit.outputLocation = originalStart + result.length;
+        if (updatedTaskLocation && unit.originalRange.location == targetParagraphLocation) {
+            *updatedTaskLocation = unit.outputLocation;
+        }
         if (move && position == 0 && prefixEndsInCR && [unit.body.string hasPrefix:@"\n"]) {
             // The first moved item can start with an empty parent line.
             NSDictionary *attributes = [unit.body attributesAtIndex:0 effectiveRange:NULL];
@@ -310,10 +315,11 @@ NSAttributedString *NPTaskListByToggling(NSAttributedString *document, NPBlockSt
                                         NSUInteger trailingListLevel, NSRange selection,
                                         NSUInteger targetParagraphLocation, BOOL sortCompletedTasks,
                                         NSRange *replacementRange, NSRange *newSelection,
-                                        NPBlockStyle *newTrailingBlock, NSUInteger *newTrailingListLevel) {
+                                        NPBlockStyle *newTrailingBlock, NSUInteger *newTrailingListLevel,
+                                        NSUInteger *toggledLocation) {
     NPTaskListEdit edit = sortCompletedTasks ? NPTaskListToggleAndSort : NPTaskListToggle;
     return EditTaskList(document, trailingBlock, trailingListLevel, selection, targetParagraphLocation, edit, NULL,
-                        replacementRange, newSelection, newTrailingBlock, newTrailingListLevel);
+                        replacementRange, newSelection, newTrailingBlock, newTrailingListLevel, toggledLocation);
 }
 
 NSAttributedString *NPTaskListByInsertingUnchecked(NSAttributedString *document, NPBlockStyle trailingBlock,
@@ -322,7 +328,7 @@ NSAttributedString *NPTaskListByInsertingUnchecked(NSAttributedString *document,
                                                   NPBlockStyle *newTrailingBlock, NSUInteger *newTrailingListLevel) {
     return EditTaskList(document, trailingBlock, trailingListLevel, NSMakeRange(targetParagraphLocation, 0),
                         targetParagraphLocation, NPTaskListInsertUnchecked, NULL,
-                        replacementRange, newSelection, newTrailingBlock, newTrailingListLevel);
+                        replacementRange, newSelection, newTrailingBlock, newTrailingListLevel, NULL);
 }
 
 NSAttributedString *NPTaskListByMoving(NSAttributedString *document, NPBlockStyle trailingBlock,
@@ -330,10 +336,21 @@ NSAttributedString *NPTaskListByMoving(NSAttributedString *document, NPBlockStyl
                                       NSUInteger destinationParagraphLocation, BOOL insertAfter, BOOL sortCompletedTasks,
                                       NSRange *replacementRange, NSRange *newSelection, NPBlockStyle *newTrailingBlock,
                                       NSUInteger *newTrailingListLevel, NSUInteger *insertionLocation) {
+    return NPTaskListByMovingWithLocation(document, trailingBlock, trailingListLevel, selection, sourceParagraphLocation,
+                                          destinationParagraphLocation, insertAfter, sortCompletedTasks, replacementRange,
+                                          newSelection, newTrailingBlock, newTrailingListLevel, insertionLocation, NULL);
+}
+
+NSAttributedString *NPTaskListByMovingWithLocation(NSAttributedString *document, NPBlockStyle trailingBlock,
+                                                  NSUInteger trailingListLevel, NSRange selection, NSUInteger sourceParagraphLocation,
+                                                  NSUInteger destinationParagraphLocation, BOOL insertAfter, BOOL sortCompletedTasks,
+                                                  NSRange *replacementRange, NSRange *newSelection, NPBlockStyle *newTrailingBlock,
+                                                  NSUInteger *newTrailingListLevel, NSUInteger *insertionLocation, NSUInteger *movedLocation) {
     NPTaskMove move = {destinationParagraphLocation, insertAfter, NSNotFound};
     NPTaskListEdit edit = sortCompletedTasks ? NPTaskListMoveAndSort : NPTaskListMove;
     NSAttributedString *result = EditTaskList(document, trailingBlock, trailingListLevel, selection, sourceParagraphLocation,
-                                              edit, &move, replacementRange, newSelection, newTrailingBlock, newTrailingListLevel);
+                                              edit, &move, replacementRange, newSelection, newTrailingBlock, newTrailingListLevel,
+                                              movedLocation);
     if (insertionLocation) *insertionLocation = move.insertionLocation;
     return result;
 }

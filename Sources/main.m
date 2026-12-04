@@ -8,6 +8,7 @@
 #import "KanbanView.h"
 #import "SessionStore.h"
 #import "TabStrip.h"
+#import <QuartzCore/CALayer.h>
 #include <math.h>
 
 static CGFloat LinearColorComponent(CGFloat component) {
@@ -135,7 +136,8 @@ static NSDate *FileModificationDate(NSURL *url) {
 
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
-    if (!self.selected) return;
+    // A lifted tab needs its own backing while it passes over neighboring tabs.
+    if (!self.selected && self.layer.zPosition <= 0) return;
     NSRect background = NSInsetRect(self.bounds, 1, 1);
     NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:background xRadius:6 yRadius:6];
     [self.selectedBackground setFill];
@@ -555,9 +557,9 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 
 - (void)applyEditorPalette:(NSScrollView *)scroll ink:(NSColor *)ink {
     BOOL translucent = self.editorTransparency > 0;
-    NSColor *background = translucent ? NSColor.clearColor : (self.customEditorBackground ?: [self editorBackground]);
+    NSColor *background = self.customEditorBackground ?: [self editorBackground];
     NPLiveEditor *editor = (NPLiveEditor *)scroll.documentView;
-    scroll.backgroundColor = background;
+    scroll.backgroundColor = translucent ? NSColor.clearColor : background;
     scroll.drawsBackground = !translucent;
     editor.backgroundColor = background;
     editor.drawsBackground = !translucent;
@@ -641,8 +643,8 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     strip.selectTab = ^(NSView *view) {
         [app tabClicked:((NPTab *)view).selectButton];
     };
-    strip.reorderTab = ^(NSView *tab, NSUInteger insertionIndex) {
-        [app moveNoteTab:(NPTab *)tab toInsertionIndex:insertionIndex];
+    strip.reorderTab = ^BOOL(NSView *tab, NSUInteger insertionIndex) {
+        return [app moveNoteTab:(NPTab *)tab toInsertionIndex:insertionIndex];
     };
     strip.translatesAutoresizingMaskIntoConstraints = NO;
     self.tabStrip = strip;
@@ -992,12 +994,12 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     return nil;
 }
 
-- (void)moveNoteTab:(NPTab *)tab toInsertionIndex:(NSUInteger)index {
+- (BOOL)moveNoteTab:(NPTab *)tab toInsertionIndex:(NSUInteger)index {
     NPNote *note = [self noteForTabButton:tab.selectButton];
-    if (!note || self.showsTabsInSidebar || !self.dragToReorderTabs || ![self.session moveNote:note toInsertionIndex:index]) return;
-    [self rebuildTabs];
+    if (!note || self.showsTabsInSidebar || !self.dragToReorderTabs || ![self.session moveNote:note toInsertionIndex:index]) return NO;
     self.needsSave = YES;
     [self saveSessionShowingError:NO];
+    return YES;
 }
 
 - (void)tabClicked:(NSButton *)button {
