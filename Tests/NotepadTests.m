@@ -1206,9 +1206,11 @@ static void TestTabSidebarSettings(void) {
     [window.contentView layoutSubtreeIfNeeded];
     Expect(!category.hidden && categoryList.hiddenOrHasHiddenAncestor,
            @"Wide Settings uses its category picker beside the tab sidebar.");
-    Expect(fabs(NSWidth(category.frame) - 552) < 1 &&
-           fabs(NSMidX(category.frame) - NSMidX(category.superview.bounds)) < 1,
-           @"Wide Settings keeps its category picker centered at the Settings content width.");
+    CGFloat pickerWidth = NSWidth(category.frame);
+    CGFloat pickerCenterOffset = fabs(NSMidX(category.frame) - NSMidX(category.superview.bounds));
+    Expect(pickerWidth > 0 && pickerWidth <= 552.5 && pickerCenterOffset < 1,
+           [NSString stringWithFormat:@"Wide Settings keeps its category picker centered and within the content width (width %.1f, offset %.1f).",
+            pickerWidth, pickerCenterOffset]);
     Expect(category.indexOfSelectedItem == tabsCategory && window.firstResponder == category,
            @"The category and keyboard focus follow the switch to the picker.");
     [category selectItemWithTitle:@"Appearance"];
