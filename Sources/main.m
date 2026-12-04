@@ -82,6 +82,7 @@ static NSDate *FileModificationDate(NSURL *url) {
 @implementation NPTab
 - (void)displayTitle:(NSString *)title toolTip:(NSString *)toolTip selected:(BOOL)selected {
     self.selectButton.title = title;
+    self.accessibilityLabel = title;
     self.selectButton.font = [NSFont systemFontOfSize:12 weight:selected ? NSFontWeightSemibold : NSFontWeightRegular];
     self.selectButton.toolTip = toolTip;
     self.closeButton.accessibilityLabel = [NSString stringWithFormat:@"Close %@", title];
@@ -97,8 +98,10 @@ static NSDate *FileModificationDate(NSURL *url) {
 - (void)layout {
     [super layout];
     CGFloat width = NSWidth(self.bounds);
-    self.selectButton.frame = NSMakeRect(10, 1, MAX(0, width - 38), 30);
-    self.closeButton.frame = NSMakeRect(width - 27, 4, 24, 24);
+    CGFloat leftInset = width < 80 ? 6 : 10;
+    CGFloat closeWidth = width < 80 ? 20 : 24;
+    self.selectButton.frame = NSMakeRect(leftInset, 1, MAX(0, width - leftInset - closeWidth - 4), 30);
+    self.closeButton.frame = NSMakeRect(width - closeWidth - 3, 4, closeWidth, 24);
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -589,6 +592,9 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     NSButton *add = IconButton(@"plus", @"New Tab (⌘T)", self, @selector(newTab:));
     NPTabStrip *strip = [[NPTabStrip alloc] initWithNewTabButton:add];
     __weak NPApp *app = self;
+    strip.selectTab = ^(NSView *view) {
+        [app tabClicked:((NPTab *)view).selectButton];
+    };
     strip.reorderTab = ^(NSView *tab, NSUInteger insertionIndex) {
         [app moveNoteTab:(NPTab *)tab toInsertionIndex:insertionIndex];
     };

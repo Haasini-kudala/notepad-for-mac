@@ -6,10 +6,11 @@
 @implementation NPTabScroller
 - (void)scrollWheel:(NSEvent *)event {
     NSClipView *clip = self.contentView;
-    if (self.hasHorizontalScroller && event.scrollingDeltaX == 0 && event.scrollingDeltaY != 0 &&
-        NSWidth(self.documentView.frame) > NSWidth(clip.bounds)) {
+    if (!self.hasVerticalScroller && NSWidth(self.documentView.frame) > NSWidth(clip.bounds)) {
+        CGFloat delta = event.scrollingDeltaX;
+        if (delta == 0) delta = event.scrollingDeltaY;
         NSRect bounds = clip.bounds;
-        bounds.origin.x -= event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 12);
+        bounds.origin.x -= delta * (event.hasPreciseScrollingDeltas ? 1 : 12);
         [clip scrollToPoint:[clip constrainBoundsRect:bounds].origin];
         [self reflectScrolledClipView:clip];
         return;
@@ -21,9 +22,9 @@
 @implementation NPTabStrip {
     NPTabScroller *_scroller;
     NSButton *_newTabButton;
+    NSButton *_allTabsButton;
     NSArray<NSView *> *_utilityTabs;
     __weak NSView *_selectedTab;
-    CGFloat _scrollbarHeight;
     __weak NSView *_draggedTab;
     NSBox *_insertionIndicator;
     NSTimer *_dragTimer;
@@ -36,11 +37,20 @@
         _newTabButton = button;
         _scroller = [[NPTabScroller alloc] initWithFrame:NSZeroRect];
         _scroller.drawsBackground = NO;
-        _scroller.hasHorizontalScroller = YES;
         _scroller.autohidesScrollers = YES;
         _scroller.documentView = [[NSView alloc] initWithFrame:NSZeroRect];
         [self addSubview:_scroller];
         [self addSubview:button];
+        NSImage *chevron = [NSImage imageWithSystemSymbolName:@"chevron.down" accessibilityDescription:@"All Tabs"];
+        NSImageSymbolConfiguration *iconSize = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightMedium];
+        _allTabsButton = [NSButton buttonWithImage:[chevron imageWithSymbolConfiguration:iconSize]
+                                           target:self action:@selector(showAllTabs:)];
+        _allTabsButton.identifier = @"NotepadAllTabsButton";
+        _allTabsButton.accessibilityLabel = @"All Tabs";
+        _allTabsButton.toolTip = @"Show all open tabs";
+        _allTabsButton.bordered = NO;
+        _allTabsButton.hidden = YES;
+        [self addSubview:_allTabsButton];
         _insertionIndicator = [[NSBox alloc] initWithFrame:NSZeroRect];
         _insertionIndicator.boxType = NSBoxCustom;
         _insertionIndicator.borderWidth = 0;
@@ -61,14 +71,13 @@
 
 - (NSSize)intrinsicContentSize {
     if (self.showsTabsInSidebar) return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
-    return NSMakeSize(NSViewNoIntrinsicMetric, 40 + _scrollbarHeight);
+    return NSMakeSize(NSViewNoIntrinsicMetric, 40);
 }
 
 - (void)setShowsTabsInSidebar:(BOOL)showsTabsInSidebar {
     if (_showsTabsInSidebar == showsTabsInSidebar) return;
     [self cancelTabDrag];
     _showsTabsInSidebar = showsTabsInSidebar;
-    _scroller.hasHorizontalScroller = !showsTabsInSidebar;
     _scroller.hasVerticalScroller = showsTabsInSidebar;
     [self invalidateIntrinsicContentSize];
     [self fitTabs];
@@ -100,7 +109,8 @@
     if (self.showsTabsInSidebar) return NSNotFound;
     NSRect row = [self visibleTabRow];
     NSRect dropArea = NSMakeRect(NSMinX(self.bounds), NSMinY(row), NSWidth(self.bounds), NSHeight(row));
-    if (!NSPointInRect(point, dropArea) || NSPointInRect(point, _newTabButton.frame)) return NSNotFound;
+    if (!NSPointInRect(point, dropArea) || NSPointInRect(point, _newTabButton.frame) ||
+        (!_allTabsButton.hidden && NSPointInRect(point, _allTabsButton.frame))) return NSNotFound;
     CGFloat documentX = [self.tabDocument convertPoint:point fromView:self].x;
     NSUInteger index = 0;
     for (NSView *tab in self.tabDocument.subviews) {
@@ -202,6 +212,7 @@
 }
 
 - (void)fitSidebarTabs {
+    _allTabsButton.hidden = YES;
     const CGFloat inset = 8, toolbarHeight = 38, buttonWidth = 32, buttonHeight = 30;
     const CGFloat rowHeight = 32, gap = 3;
     NSSize size = self.bounds.size;
@@ -232,13 +243,37 @@
     }
 }
 
+- (NSMenu *)allTabsMenu {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"All Tabs"];
+    for (NSView *tab in self.tabDocument.subviews) {
+        NSMenuItem *item = [menu addItemWithTitle:tab.accessibilityLabel ?: @"Untitled"
+                                          action:@selector(selectTabFromMenu:) keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = tab;
+        item.state = tab == _selectedTab ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    return menu;
+}
+
+- (void)showAllTabs:(NSButton *)sender {
+    [[self allTabsMenu] popUpMenuPositioningItem:nil atLocation:NSZeroPoint inView:sender];
+}
+
+- (void)selectTabFromMenu:(NSMenuItem *)sender {
+    NSView *tab = sender.representedObject;
+    if (tab.superview == self.tabDocument && self.selectTab) self.selectTab(tab);
+}
+
 - (void)fitTopTabs {
     const CGFloat leading = 9, trailing = 8, buttonGap = 5, buttonWidth = 32;
-    const CGFloat gap = 3, minimumWidth = 80;
-    CGFloat available = MAX(0, NSWidth(self.bounds) - leading - buttonGap - buttonWidth - trailing);
+    const CGFloat gap = 3, minimumWidth = 56;
     NSArray<NSView *> *tabs = self.tabDocument.subviews;
     NSUInteger count = tabs.count;
-    CGFloat usable = MAX(0, available - gap * (count ? count - 1 : 0));
+    CGFloat gaps = gap * (count ? count - 1 : 0);
+    CGFloat available = MAX(0, NSWidth(self.bounds) - leading - buttonGap - buttonWidth - trailing);
+    BOOL overflows = count > 0 && minimumWidth * count + gaps > available;
+    if (overflows) available = MAX(0, available - buttonGap - buttonWidth);
+    CGFloat usable = MAX(0, available - gaps);
     NSUInteger utilityCount = 0;
     for (NSView *tab in _utilityTabs) {
         if (tab.superview == self.tabDocument) utilityCount++;
@@ -255,20 +290,11 @@
     }
     CGFloat documentWidth = count ? x - gap : 0;
     CGFloat viewport = MIN(available, documentWidth);
-    // A non-overlay scrollbar needs its own space below the tab buttons.
-    CGFloat scrollbarHeight = 0;
-    if (documentWidth > viewport && _scroller.scrollerStyle == NSScrollerStyleLegacy) {
-        scrollbarHeight = [NSScroller scrollerWidthForControlSize:_scroller.horizontalScroller.controlSize
-                                                    scrollerStyle:NSScrollerStyleLegacy];
-    }
-    if (scrollbarHeight != _scrollbarHeight) {
-        _scrollbarHeight = scrollbarHeight;
-        [self invalidateIntrinsicContentSize];
-    }
     CGFloat centerY = NSMidY(self.bounds);
-    CGFloat scrollerHeight = 32 + scrollbarHeight;
-    _scroller.frame = NSMakeRect(leading, centerY - scrollerHeight / 2, viewport, scrollerHeight);
+    _scroller.frame = NSMakeRect(leading, centerY - 16, viewport, 32);
     self.tabDocument.frame = NSMakeRect(0, 0, documentWidth, 32);
-    _newTabButton.frame = NSMakeRect(leading + viewport + buttonGap, centerY + scrollbarHeight / 2 - 15, buttonWidth, 30);
+    _newTabButton.frame = NSMakeRect(leading + viewport + buttonGap, centerY - 15, buttonWidth, 30);
+    _allTabsButton.frame = NSOffsetRect(_newTabButton.frame, buttonWidth + buttonGap, 0);
+    _allTabsButton.hidden = !overflows;
 }
 @end
