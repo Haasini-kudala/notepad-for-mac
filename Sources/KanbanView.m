@@ -1,8 +1,16 @@
 #import "KanbanView.h"
 #import "KanbanBoard.h"
+#include <math.h>
+
+static NSPasteboardType const NPKanbanCardPasteboardType = @"com.kudala.notepad.kanban-card";
 
 static NSString *ColumnTitle(NPKanbanColumn column) {
     return @[@"To Do", @"Doing", @"Done"][column];
+}
+
+static NSIndexPath *CardPosition(NPKanbanColumn column, NSUInteger row) {
+    NSUInteger indexes[] = {column, row};
+    return [NSIndexPath indexPathWithIndexes:indexes length:2];
 }
 
 static NSBox *BoardSurface(NSColor *color, CGFloat radius) {
@@ -35,10 +43,64 @@ static void FillSurface(NSBox *box, NSView *view) {
 - (BOOL)isFlipped { return YES; }
 @end
 
-@interface NPKanbanView () <NSTextFieldDelegate>
+@interface NPKanbanCardAction : NSButton
+@property (nonatomic, strong) NSIndexPath *position;
+@end
+
+@implementation NPKanbanCardAction
+@end
+
+@interface NPKanbanCardButton : NPKanbanCardAction <NSDraggingSource>
+@property (nonatomic, weak) NSView *card;
+@end
+
+@implementation NPKanbanCardButton {
+    NSPoint _press;
+    BOOL _trackingClick;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    _press = event.locationInWindow;
+    _trackingClick = YES;
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    NSPoint point = event.locationInWindow;
+    if (!_trackingClick || hypot(point.x - _press.x, point.y - _press.y) < 4) return;
+    _trackingClick = NO;
+
+    NSView *card = self.card;
+    NSBitmapImageRep *bitmap = [card bitmapImageRepForCachingDisplayInRect:card.bounds];
+    if (!bitmap) return;
+    [card cacheDisplayInRect:card.bounds toBitmapImageRep:bitmap];
+    NSImage *image = [[NSImage alloc] initWithSize:card.bounds.size];
+    [image addRepresentation:bitmap];
+
+    NSPasteboardItem *marker = [[NSPasteboardItem alloc] init];
+    [marker setString:@"card" forType:NPKanbanCardPasteboardType];
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:marker];
+    [item setDraggingFrame:[self convertRect:card.bounds fromView:card] contents:image];
+    [self beginDraggingSessionWithItems:@[item] event:event source:self];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    BOOL clicked = _trackingClick && NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.bounds);
+    _trackingClick = NO;
+    if (clicked) [self performClick:nil];
+}
+
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    return context == NSDraggingContextWithinApplication ? NSDragOperationMove : NSDragOperationNone;
+}
+
+@end
+
+@interface NPKanbanView () <NSTextFieldDelegate, NSDraggingDestination>
 @property (nonatomic, strong) NPKanbanBoard *board;
 @property (nonatomic, copy) BOOL (^update)(BOOL (^change)(NPKanbanBoard *candidate));
+@property (nonatomic, strong) NSScrollView *scrollView;
 @property (nonatomic, strong) NSStackView *columns;
+@property (nonatomic, strong) NSBox *dropIndicator;
 @property (nonatomic, copy) NSArray<NSLayoutConstraint *> *compactWidths;
 @property (nonatomic, copy) NSArray<NSStackView *> *cardLists;
 @property (nonatomic, weak) NSButton *sheetSubmit;
@@ -60,14 +122,22 @@ static void FillSurface(NSBox *box, NSView *view) {
     scroll.scrollerStyle = NSScrollerStyleOverlay;
     scroll.autohidesScrollers = YES;
     [self addSubview:scroll];
+    _scrollView = scroll;
+    [self registerForDraggedTypes:@[NPKanbanCardPasteboardType]];
 
     NSView *document = [[NPKanbanDocumentView alloc] initWithFrame:NSZeroRect];
     document.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.documentView = document;
 
     _columns = [NSStackView stackViewWithViews:@[]];
-    _columns.spacing = 14;
+    _columns.spacing = 12;
     [document addSubview:_columns];
+    _dropIndicator = BoardSurface(NSColor.controlAccentColor, 1);
+    _dropIndicator.borderWidth = 0;
+    _dropIndicator.hidden = YES;
+    _dropIndicator.identifier = @"NotepadKanbanDropIndicator";
+    _dropIndicator.accessibilityElement = NO;
+    [document addSubview:_dropIndicator positioned:NSWindowAbove relativeTo:_columns];
     NSLayoutConstraint *preferredWidth = [_columns.widthAnchor constraintEqualToAnchor:document.widthAnchor constant:-32];
     preferredWidth.priority = NSLayoutPriorityWindowSizeStayPut - 1;
     [NSLayoutConstraint activateConstraints:@[
@@ -85,7 +155,7 @@ static void FillSurface(NSBox *box, NSView *view) {
         NSStackView *cards = [NSStackView stackViewWithViews:@[]];
         cards.orientation = NSUserInterfaceLayoutOrientationVertical;
         cards.alignment = NSLayoutAttributeLeading;
-        cards.spacing = 7;
+        cards.spacing = 8;
 
         NSTextField *title = [NSTextField labelWithString:ColumnTitle(column)];
         title.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
@@ -102,9 +172,9 @@ static void FillSurface(NSBox *box, NSView *view) {
         NSStackView *body = [NSStackView stackViewWithViews:@[header, cards]];
         body.orientation = NSUserInterfaceLayoutOrientationVertical;
         body.alignment = NSLayoutAttributeLeading;
-        body.spacing = 10;
-        body.edgeInsets = NSEdgeInsetsMake(10, 10, 10, 10);
-        [header.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-20].active = YES;
+        body.spacing = 12;
+        body.edgeInsets = NSEdgeInsetsMake(12, 12, 12, 12);
+        [header.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-24].active = YES;
         [cards.widthAnchor constraintEqualToAnchor:header.widthAnchor].active = YES;
 
         NSBox *panel = BoardSurface(NSColor.controlBackgroundColor, 10);
@@ -139,6 +209,7 @@ static void FillSurface(NSBox *box, NSView *view) {
 
 - (void)refreshWithBoard:(NPKanbanBoard *)board {
     self.board = board;
+    self.dropIndicator.hidden = YES;
     for (NPKanbanColumn column = NPKanbanColumnToDo; column < NPKanbanColumnCount; column++) {
         NSStackView *list = self.cardLists[column];
         for (NSView *card in list.arrangedSubviews) [card removeFromSuperview];
@@ -159,46 +230,193 @@ static void FillSurface(NSBox *box, NSView *view) {
 }
 
 - (NSView *)cardWithText:(NSString *)text column:(NPKanbanColumn)column row:(NSUInteger)row {
+    NSString *suffix = [NSString stringWithFormat:@"%lu-%lu", (unsigned long)column, (unsigned long)row];
+    NSIndexPath *position = CardPosition(column, row);
+    NSBox *card = BoardSurface(NSColor.textBackgroundColor, 8);
+    card.identifier = [@"NotepadKanbanCard" stringByAppendingString:suffix];
+
     NSTextField *label = [NSTextField wrappingLabelWithString:text];
     label.font = [NSFont systemFontOfSize:13];
     label.maximumNumberOfLines = 3;
+    label.accessibilityElement = NO;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
     [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [card.contentView addSubview:label];
 
-    NSUInteger indexes[] = {column, row};
-    NSIndexPath *position = [NSIndexPath indexPathWithIndexes:indexes length:2];
-    NSPopUpButton *actions = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
-    actions.controlSize = NSControlSizeSmall;
-    actions.identifier = [NSString stringWithFormat:@"NotepadKanbanCard%lu-%lu", (unsigned long)column, (unsigned long)row];
-    actions.toolTip = @"Card actions";
-    actions.accessibilityLabel = [@"Actions for " stringByAppendingString:text];
-    [actions addItemWithTitle:@"…"];
-    [actions.menu addItem:[self cardAction:@"Edit Card…" selector:@selector(editCard:) position:position]];
-    for (NPKanbanColumn destination = NPKanbanColumnToDo; destination < NPKanbanColumnCount; destination++) {
-        if (destination == column) continue;
-        NSMenuItem *move = [self cardAction:[@"Move to " stringByAppendingString:ColumnTitle(destination)]
-                                  selector:@selector(moveCard:) position:position];
-        move.tag = destination;
-        [actions.menu addItem:move];
-    }
-    [actions.menu addItem:NSMenuItem.separatorItem];
-    [actions.menu addItem:[self cardAction:@"Delete Card…" selector:@selector(deleteCard:) position:position]];
-    [actions selectItemAtIndex:0];
-    [actions setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NPKanbanCardAction *remove = [[NPKanbanCardAction alloc] initWithFrame:NSZeroRect];
+    remove.position = position;
+    remove.identifier = [@"NotepadKanbanDeleteCard" stringByAppendingString:suffix];
+    remove.image = [NSImage imageWithSystemSymbolName:@"trash" accessibilityDescription:nil];
+    remove.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightRegular];
+    remove.imageScaling = NSImageScaleNone;
+    remove.contentTintColor = NSColor.secondaryLabelColor;
+    remove.bordered = NO;
+    remove.toolTip = @"Delete card";
+    remove.accessibilityLabel = [@"Delete card " stringByAppendingString:text];
+    remove.target = self;
+    remove.action = @selector(deleteCard:);
+    remove.translatesAutoresizingMaskIntoConstraints = NO;
+    [card.contentView addSubview:remove];
 
-    NSStackView *contents = [NSStackView stackViewWithViews:@[label, actions]];
-    contents.alignment = NSLayoutAttributeCenterY;
-    contents.edgeInsets = NSEdgeInsetsMake(6, 9, 6, 7);
-    contents.spacing = 6;
-    NSBox *card = BoardSurface(NSColor.textBackgroundColor, 6);
-    FillSurface(card, contents);
+    NPKanbanCardButton *edit = [[NPKanbanCardButton alloc] initWithFrame:NSZeroRect];
+    edit.position = position;
+    edit.card = card;
+    edit.identifier = [@"NotepadKanbanEditCard" stringByAppendingString:suffix];
+    edit.title = @"";
+    edit.bordered = NO;
+    edit.transparent = YES;
+    edit.focusRingType = NSFocusRingTypeExterior;
+    edit.toolTip = @"Click to edit. Drag to move.";
+    edit.accessibilityLabel = [@"Edit card " stringByAppendingString:text];
+    edit.target = self;
+    edit.action = @selector(editCard:);
+    edit.translatesAutoresizingMaskIntoConstraints = NO;
+    [card.contentView addSubview:edit positioned:NSWindowAbove relativeTo:label];
+    [self addAccessibleMoveActionsToCard:edit];
+
+    NSView *surface = card.contentView;
+    [NSLayoutConstraint activateConstraints:@[
+        [surface.heightAnchor constraintGreaterThanOrEqualToConstant:40],
+        [label.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor constant:10],
+        [label.trailingAnchor constraintEqualToAnchor:remove.leadingAnchor constant:-4],
+        [label.topAnchor constraintGreaterThanOrEqualToAnchor:surface.topAnchor constant:8],
+        [label.bottomAnchor constraintLessThanOrEqualToAnchor:surface.bottomAnchor constant:-8],
+        [label.centerYAnchor constraintEqualToAnchor:surface.centerYAnchor],
+        [remove.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-6],
+        [remove.centerYAnchor constraintEqualToAnchor:surface.centerYAnchor],
+        [remove.widthAnchor constraintEqualToConstant:24],
+        [remove.heightAnchor constraintEqualToConstant:24],
+        [edit.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor],
+        [edit.trailingAnchor constraintEqualToAnchor:remove.leadingAnchor],
+        [edit.topAnchor constraintEqualToAnchor:surface.topAnchor],
+        [edit.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor],
+    ]];
     return card;
 }
 
-- (NSMenuItem *)cardAction:(NSString *)title selector:(SEL)selector position:(NSIndexPath *)position {
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:selector keyEquivalent:@""];
-    item.target = self;
-    item.representedObject = position;
-    return item;
+- (BOOL)containsCardButton:(NPKanbanCardButton *)card {
+    NPKanbanColumn column = [card.position indexAtPosition:0];
+    NSUInteger row = [card.position indexAtPosition:1];
+    return card.target == self && column < NPKanbanColumnCount &&
+        row < [self.board cardsInColumn:column].count && card.card.superview == self.cardLists[column];
+}
+
+- (BOOL)moveCard:(NPKanbanCardButton *)card toGap:(NSIndexPath *)gap {
+    if (!gap || ![self containsCardButton:card]) return NO;
+    return self.update(^BOOL(NPKanbanBoard *board) {
+        return [board moveCardAtIndex:[card.position indexAtPosition:1]
+                          fromColumn:[card.position indexAtPosition:0]
+                            toColumn:[gap indexAtPosition:0]
+                      insertionIndex:[gap indexAtPosition:1]];
+    });
+}
+
+- (void)addAccessibleMoveActionsToCard:(NPKanbanCardButton *)card {
+    NPKanbanColumn column = [card.position indexAtPosition:0];
+    NSUInteger row = [card.position indexAtPosition:1];
+    __weak NPKanbanView *view = self;
+    __weak NPKanbanCardButton *source = card;
+    NSMutableArray *actions = [NSMutableArray array];
+    NSUInteger count = [self.board cardsInColumn:column].count;
+    if (row > 0) {
+        [actions addObject:[[NSAccessibilityCustomAction alloc] initWithName:@"Move up" handler:^BOOL{
+            return [view moveCard:source toGap:CardPosition(column, row - 1)];
+        }]];
+    }
+    if (row + 1 < count) {
+        [actions addObject:[[NSAccessibilityCustomAction alloc] initWithName:@"Move down" handler:^BOOL{
+            return [view moveCard:source toGap:CardPosition(column, row + 2)];
+        }]];
+    }
+    for (NPKanbanColumn destination = NPKanbanColumnToDo; destination < NPKanbanColumnCount; destination++) {
+        if (destination == column) continue;
+        NSString *name = [@"Move to " stringByAppendingString:ColumnTitle(destination)];
+        [actions addObject:[[NSAccessibilityCustomAction alloc] initWithName:name handler:^BOOL{
+            return [view moveCard:source toGap:CardPosition(destination, [view.board cardsInColumn:destination].count)];
+        }]];
+    }
+    card.accessibilityCustomActions = actions;
+}
+
+- (NPKanbanCardButton *)sourceForDrag:(id<NSDraggingInfo>)drag {
+    id source = drag.draggingSource;
+    if (!(drag.draggingSourceOperationMask & NSDragOperationMove) ||
+        ![drag.draggingPasteboard.types containsObject:NPKanbanCardPasteboardType] ||
+        ![source isKindOfClass:NPKanbanCardButton.class] || ![self containsCardButton:source]) return nil;
+    return source;
+}
+
+- (NSIndexPath *)gapAtWindowPoint:(NSPoint)windowPoint indicator:(NSRect *)indicator {
+    NSView *document = self.scrollView.documentView;
+    NSPoint point = [document convertPoint:windowPoint fromView:nil];
+    if (!NSPointInRect(point, document.visibleRect)) return nil;
+    for (NPKanbanColumn column = NPKanbanColumnToDo; column < NPKanbanColumnCount; column++) {
+        NSView *panel = self.columns.arrangedSubviews[column];
+        if (!NSPointInRect(point, [document convertRect:panel.bounds fromView:panel])) continue;
+        NSStackView *list = self.cardLists[column];
+        NSRect listRect = [document convertRect:list.bounds fromView:list];
+        NSUInteger count = [self.board cardsInColumn:column].count;
+        NSUInteger row = 0;
+        CGFloat y = NSMinY(listRect) - 3;
+        for (NSView *card in list.arrangedSubviews) {
+            if (row == count) break;
+            NSRect cardRect = [document convertRect:card.bounds fromView:card];
+            if (point.y < NSMidY(cardRect)) break;
+            y = NSMaxY(cardRect) + 3;
+            row++;
+        }
+        if (indicator) *indicator = NSMakeRect(NSMinX(listRect), y - 1, NSWidth(listRect), 2);
+        return CardPosition(column, row);
+    }
+    return nil;
+}
+
+- (void)scrollDuringDragAtWindowPoint:(NSPoint)windowPoint {
+    NSView *document = self.scrollView.documentView;
+    NSPoint point = [document convertPoint:windowPoint fromView:nil];
+    NSRect visible = document.visibleRect;
+    if (!NSPointInRect(point, visible)) return;
+    const CGFloat edge = 22;
+    CGFloat delta = 0;
+    if (point.y < NSMinY(visible) + edge) delta = -12;
+    else if (point.y > NSMaxY(visible) - edge) delta = 12;
+    if (!delta) return;
+    NSClipView *clip = self.scrollView.contentView;
+    NSRect bounds = clip.bounds;
+    bounds.origin.y += [clip convertPoint:NSMakePoint(0, delta) fromView:document].y -
+                       [clip convertPoint:NSZeroPoint fromView:document].y;
+    [clip scrollToPoint:[clip constrainBoundsRect:bounds].origin];
+    [self.scrollView reflectScrolledClipView:clip];
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
+    return [self draggingUpdated:drag];
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag {
+    self.dropIndicator.hidden = YES;
+    if (![self sourceForDrag:drag]) return NSDragOperationNone;
+    [self scrollDuringDragAtWindowPoint:drag.draggingLocation];
+    NSRect indicator;
+    if (![self gapAtWindowPoint:drag.draggingLocation indicator:&indicator]) return NSDragOperationNone;
+    self.dropIndicator.frame = indicator;
+    self.dropIndicator.hidden = NO;
+    return NSDragOperationMove;
+}
+
+- (BOOL)wantsPeriodicDraggingUpdates { return YES; }
+
+- (void)draggingExited:(id<NSDraggingInfo>)drag { self.dropIndicator.hidden = YES; }
+
+- (void)draggingEnded:(id<NSDraggingInfo>)drag { self.dropIndicator.hidden = YES; }
+
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag {
+    return [self sourceForDrag:drag] && [self gapAtWindowPoint:drag.draggingLocation indicator:NULL];
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
+    self.dropIndicator.hidden = YES;
+    return [self moveCard:[self sourceForDrag:drag] toGap:[self gapAtWindowPoint:drag.draggingLocation indicator:NULL]];
 }
 
 - (void)editText:(NSString *)text title:(NSString *)title button:(NSString *)button apply:(void (^)(NSString *))apply {
@@ -236,8 +454,8 @@ static void FillSurface(NSBox *box, NSView *view) {
     }];
 }
 
-- (void)editCard:(NSMenuItem *)sender {
-    NSIndexPath *position = sender.representedObject;
+- (void)editCard:(NPKanbanCardAction *)sender {
+    NSIndexPath *position = sender.position;
     NPKanbanColumn column = [position indexAtPosition:0];
     NSUInteger row = [position indexAtPosition:1];
     [self editText:[self.board cardsInColumn:column][row] title:@"Edit card" button:@"Save" apply:^(NSString *text) {
@@ -245,15 +463,8 @@ static void FillSurface(NSBox *box, NSView *view) {
     }];
 }
 
-- (void)moveCard:(NSMenuItem *)sender {
-    NSIndexPath *position = sender.representedObject;
-    self.update(^BOOL(NPKanbanBoard *board) {
-        return [board moveCardAtIndex:[position indexAtPosition:1] fromColumn:[position indexAtPosition:0] toColumn:sender.tag];
-    });
-}
-
-- (void)deleteCard:(NSMenuItem *)sender {
-    NSIndexPath *position = sender.representedObject;
+- (void)deleteCard:(NPKanbanCardAction *)sender {
+    NSIndexPath *position = sender.position;
     NPKanbanColumn column = [position indexAtPosition:0];
     NSUInteger row = [position indexAtPosition:1];
     NSAlert *alert = [[NSAlert alloc] init];
