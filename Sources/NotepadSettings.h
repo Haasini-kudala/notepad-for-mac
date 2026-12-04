@@ -21,7 +21,7 @@ extern NSString *const NPThemeDefaultsKey;
 extern NSString *const NPCustomThemeEnabledDefaultsKey;
 extern NSString *const NPCustomThemeBackgroundDefaultsKey;
 extern NSString *const NPCustomThemeTextDefaultsKey;
-extern NSString *const NPCustomThemeTransparencyDefaultsKey;
+extern NSString *const NPEditorTransparencyDefaultsKey;
 extern NSString *const NPTextSizeDefaultsKey;
 extern NSString *const NPFontDefaultsKey;
 extern NSString *const NPMarkdownDefaultsKey;
@@ -39,7 +39,7 @@ extern NSString *const NPKanbanEnabledDefaultsKey;
 void NPRegisterSettingsDefaults(NSUserDefaults *defaults);
 NSColor *NPCustomThemeBackgroundColor(NSUserDefaults *defaults);
 NSColor *NPCustomThemeTextColor(NSUserDefaults *defaults);
-CGFloat NPCustomThemeTransparency(NSUserDefaults *defaults);
+CGFloat NPEditorTransparency(NSUserDefaults *defaults);
 // nil selects Monospaced, an empty name selects System, and other names identify an installed face.
 NSString * _Nullable NPPreferredEditorFontName(NSUserDefaults *defaults);
 

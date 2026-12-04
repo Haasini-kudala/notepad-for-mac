@@ -1126,20 +1126,25 @@ static void TestCustomThemeSettings(void) {
     NSButton *toggle = SettingsSwitchInView(settings.view, NPCustomThemeEnabledDefaultsKey);
     NSColorWell *background = (NSColorWell *)SettingsControlInView(settings.view, NPCustomThemeBackgroundDefaultsKey);
     NSColorWell *text = (NSColorWell *)SettingsControlInView(settings.view, NPCustomThemeTextDefaultsKey);
-    NSSlider *transparency = (NSSlider *)SettingsControlInView(settings.view, NPCustomThemeTransparencyDefaultsKey);
+    NSSlider *transparency = (NSSlider *)SettingsControlInView(settings.view, NPEditorTransparencyDefaultsKey);
     Expect(toggle && [background isKindOfClass:NSColorWell.class] && [text isKindOfClass:NSColorWell.class] &&
            [transparency isKindOfClass:NSSlider.class], @"Appearance offers a custom theme switch, two color wells, and a slider.");
     Expect(toggle.enabled && toggle.state == NSControlStateValueOff && !background.enabled && !text.enabled &&
-           !transparency.enabled && ![defaults boolForKey:NPCustomThemeEnabledDefaultsKey] &&
-           transparency.doubleValue == 0,
-           @"A fresh installation uses its regular theme and the custom background starts opaque.");
+           transparency.enabled && ![defaults boolForKey:NPCustomThemeEnabledDefaultsKey] &&
+           transparency.doubleValue == 0 && [transparency.accessibilityValueDescription isEqualToString:@"Opaque"],
+           @"A fresh installation uses its regular theme with the independent transparency slider set to opaque.");
     NSColor *defaultBackground = NPCustomThemeBackgroundColor(defaults);
     NSColor *defaultText = NPCustomThemeTextColor(defaults);
+    transparency.doubleValue = 0.35;
+    [transparency sendAction:transparency.action to:transparency.target];
+    Expect(![defaults boolForKey:NPCustomThemeEnabledDefaultsKey] && !background.enabled && !text.enabled &&
+           fabs(NPEditorTransparency(defaults) - 0.35) < 0.001 && changes == 1,
+           @"Changing transparency takes effect with the custom theme off.");
     toggle.state = NSControlStateValueOn;
     [toggle sendAction:toggle.action to:toggle.target];
     Expect([defaults boolForKey:NPCustomThemeEnabledDefaultsKey] && background.enabled &&
-           text.enabled && transparency.enabled && changes > 0,
-           @"Enabling the custom theme saves the choice and makes the controls usable.");
+           text.enabled && transparency.enabled && fabs(transparency.doubleValue - 0.35) < 0.001 && changes == 2,
+           @"Enabling the custom theme saves the choice and enables its colors without changing transparency.");
 
     background.color = [NSColor colorWithSRGBRed:0.125 green:0.25 blue:0.375 alpha:0.5];
     [background sendAction:background.action to:background.target];
@@ -1148,18 +1153,16 @@ static void TestCustomThemeSettings(void) {
            @"Changing the background stores only its RGB channels and leaves the text color alone.");
     text.color = [NSColor colorWithSRGBRed:0.875 green:0.75 blue:0.625 alpha:0.75];
     [text sendAction:text.action to:text.target];
-    transparency.doubleValue = 0.35;
-    [transparency sendAction:transparency.action to:transparency.target];
     Expect(IsOpaqueRGB(NPCustomThemeTextColor(defaults), 0.875, 0.75, 0.625) &&
            IsOpaqueRGB(NPCustomThemeBackgroundColor(defaults), 0.125, 0.25, 0.375) &&
-           fabs(NPCustomThemeTransparency(defaults) - 0.35) < 0.001,
-           @"Text color and background transparency are independent of the background color.");
+           fabs(NPEditorTransparency(defaults) - 0.35) < 0.001,
+           @"Editing the custom palette leaves the saved transparency unchanged.");
 
     toggle.state = NSControlStateValueOff;
     [toggle sendAction:toggle.action to:toggle.target];
     Expect(![defaults boolForKey:NPCustomThemeEnabledDefaultsKey] && !background.enabled && !text.enabled &&
-           !transparency.enabled && fabs(NPCustomThemeTransparency(defaults) - 0.35) < 0.001,
-           @"Turning the custom theme off disables the controls and retains their values.");
+           transparency.enabled && fabs(NPEditorTransparency(defaults) - 0.35) < 0.001,
+           @"Turning the custom theme off leaves transparency enabled and preserves its level.");
 
     NSUserDefaults *reopened = [[NSUserDefaults alloc] initWithSuiteName:suite];
     NPRegisterSettingsDefaults(reopened);
@@ -1167,35 +1170,77 @@ static void TestCustomThemeSettings(void) {
         settingsChanged:^{} wordWrapChanged:^(BOOL wrap) {}];
     ShowAppearanceSettings(restored);
     NSButton *restoredToggle = SettingsSwitchInView(restored.view, NPCustomThemeEnabledDefaultsKey);
-    Expect(restoredToggle && restoredToggle.state == NSControlStateValueOff,
-           @"A fresh Settings controller restores the saved theme switch.");
+    NSSlider *restoredTransparency = (NSSlider *)SettingsControlInView(restored.view, NPEditorTransparencyDefaultsKey);
+    Expect(restoredToggle && restoredToggle.state == NSControlStateValueOff &&
+           restoredTransparency.enabled && fabs(restoredTransparency.doubleValue - 0.35) < 0.001,
+           @"Reopening Settings restores the transparency level with the custom theme still off.");
     restoredToggle.state = NSControlStateValueOn;
     [restoredToggle sendAction:restoredToggle.action to:restoredToggle.target];
     NSColorWell *restoredBackground = (NSColorWell *)SettingsControlInView(restored.view, NPCustomThemeBackgroundDefaultsKey);
     NSColorWell *restoredText = (NSColorWell *)SettingsControlInView(restored.view, NPCustomThemeTextDefaultsKey);
-    NSSlider *restoredTransparency = (NSSlider *)SettingsControlInView(restored.view, NPCustomThemeTransparencyDefaultsKey);
     Expect(restoredBackground.enabled && restoredText.enabled && restoredTransparency.enabled &&
            IsOpaqueRGB(restoredBackground.color, 0.125, 0.25, 0.375) &&
            IsOpaqueRGB(restoredText.color, 0.875, 0.75, 0.625) &&
            fabs(restoredTransparency.doubleValue - 0.35) < 0.001,
-           @"Re-enabling the theme after reopening Settings restores both colors and the slider.");
+           @"Re-enabling the theme restores both colors and retains the independent transparency level.");
     restoredTransparency.doubleValue = 0;
     [restoredTransparency sendAction:restoredTransparency.action to:restoredTransparency.target];
-    Expect(NPCustomThemeTransparency(reopened) == 0, @"The slider can return the custom background to opaque.");
+    Expect(NPEditorTransparency(reopened) == 0, @"The slider can return the editor background to opaque.");
 
     [reopened setObject:@[@0.2, @1.2, @0.4] forKey:NPCustomThemeBackgroundDefaultsKey];
     [reopened setObject:@[@"invalid", @0.3, @0.4] forKey:NPCustomThemeTextDefaultsKey];
-    [reopened setObject:@"invalid" forKey:NPCustomThemeTransparencyDefaultsKey];
+    [reopened setObject:@"invalid" forKey:NPEditorTransparencyDefaultsKey];
     Expect([NPCustomThemeBackgroundColor(reopened) isEqual:defaultBackground] &&
-           [NPCustomThemeTextColor(reopened) isEqual:defaultText] && NPCustomThemeTransparency(reopened) == 0,
+           [NPCustomThemeTextColor(reopened) isEqual:defaultText] && NPEditorTransparency(reopened) == 0,
            @"Malformed stored colors and transparency use their safe defaults.");
-    [reopened setDouble:-0.2 forKey:NPCustomThemeTransparencyDefaultsKey];
-    BOOL clampsLow = NPCustomThemeTransparency(reopened) == 0;
-    [reopened setDouble:1.2 forKey:NPCustomThemeTransparencyDefaultsKey];
-    Expect(clampsLow && fabs(NPCustomThemeTransparency(reopened) - restoredTransparency.maxValue) < 0.001,
+    [reopened setDouble:-0.2 forKey:NPEditorTransparencyDefaultsKey];
+    BOOL clampsLow = NPEditorTransparency(reopened) == 0;
+    [reopened setDouble:1.2 forKey:NPEditorTransparencyDefaultsKey];
+    Expect(clampsLow && fabs(NPEditorTransparency(reopened) - restoredTransparency.maxValue) < 0.001,
            @"Transparency outside the slider's range is clamped on read.");
     [defaults removePersistentDomainForName:suite];
     puts("PASS custom theme settings");
+}
+
+static void TestEditorTransparencyMigration(void) {
+    NSString *legacyKey = @"NotepadCustomThemeTransparency";
+    NSString *activeSuite = NSUUID.UUID.UUIDString;
+    NSUserDefaults *active = [[NSUserDefaults alloc] initWithSuiteName:activeSuite];
+    [active setBool:YES forKey:NPCustomThemeEnabledDefaultsKey];
+    [active setDouble:0.4 forKey:legacyKey];
+    NPRegisterSettingsDefaults(active);
+    Expect(fabs(NPEditorTransparency(active) - 0.4) < 0.001,
+           @"Migration retains transparency that was active with the old custom theme.");
+    [active setDouble:0 forKey:NPEditorTransparencyDefaultsKey];
+    NSUserDefaults *reopened = [[NSUserDefaults alloc] initWithSuiteName:activeSuite];
+    NPRegisterSettingsDefaults(reopened);
+    Expect(NPEditorTransparency(reopened) == 0,
+           @"An explicit independent opaque setting wins over the legacy value on relaunch.");
+    [active removePersistentDomainForName:activeSuite];
+
+    NSString *inactiveSuite = NSUUID.UUID.UUIDString;
+    NSUserDefaults *inactive = [[NSUserDefaults alloc] initWithSuiteName:inactiveSuite];
+    [inactive setBool:NO forKey:NPCustomThemeEnabledDefaultsKey];
+    [inactive setDouble:0.5 forKey:legacyKey];
+    NPRegisterSettingsDefaults(inactive);
+    Expect(NPEditorTransparency(inactive) == 0,
+           @"Migration keeps the editor opaque when the old custom theme was off.");
+    [inactive setBool:YES forKey:NPCustomThemeEnabledDefaultsKey];
+    NPRegisterSettingsDefaults(inactive);
+    Expect(NPEditorTransparency(inactive) == 0,
+           @"Turning on the custom theme later does not activate an inactive legacy value.");
+    [inactive removePersistentDomainForName:inactiveSuite];
+
+    NSString *savedSuite = NSUUID.UUID.UUIDString;
+    NSUserDefaults *saved = [[NSUserDefaults alloc] initWithSuiteName:savedSuite];
+    [saved setBool:YES forKey:NPCustomThemeEnabledDefaultsKey];
+    [saved setDouble:0.5 forKey:legacyKey];
+    [saved setDouble:0.2 forKey:NPEditorTransparencyDefaultsKey];
+    NPRegisterSettingsDefaults(saved);
+    Expect(fabs(NPEditorTransparency(saved) - 0.2) < 0.001,
+           @"An existing independent level always takes precedence over the old preference.");
+    [saved removePersistentDomainForName:savedSuite];
+    puts("PASS editor transparency migration");
 }
 
 static void TestChecklistDragSetting(void) {
@@ -1553,6 +1598,7 @@ int main(void) {
         TestSettingsDefaults();
         TestKanbanSetting();
         TestCustomThemeSettings();
+        TestEditorTransparencyMigration();
         TestSpellCheckingLifecycle();
         TestChecklistDragSetting();
         TestTabSidebarSettings();

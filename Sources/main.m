@@ -38,6 +38,35 @@ static NSColor *ReadableThemeInk(NSColor *ink, NSColor *canvas, CGFloat transpar
     }];
 }
 
+@interface NPBackgroundFillView : NSView
+- (void)setColor:(NSColor *)color opacity:(CGFloat)opacity;
+@end
+
+@implementation NPBackgroundFillView {
+    NSColor *_color;
+    CGFloat _opacity;
+}
+
+- (void)setColor:(NSColor *)color opacity:(CGFloat)opacity {
+    _color = color;
+    _opacity = opacity;
+    self.needsDisplay = YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    [[_color colorWithAlphaComponent:_opacity] setFill];
+    // Full-size windows can send a dirty rect that extends beyond this surface.
+    NSRectFillUsingOperation(NSIntersectionRect(dirtyRect, self.bounds), NSCompositingOperationSourceOver);
+}
+
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    self.needsDisplay = YES;
+}
+@end
+
 static NSUInteger SavedListLevel(NSDictionary *formatting) {
     id value = formatting[@"trailingListLevel"];
     if (![value isKindOfClass:NSNumber.class] || [value integerValue] < 0) return 0;
@@ -122,7 +151,8 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) NSView *editorHost;
 @property (nonatomic, strong) NSVisualEffectView *editorMatte;
-@property (nonatomic, strong) NSBox *editorTint;
+@property (nonatomic, strong) NPBackgroundFillView *editorTint;
+@property (nonatomic, strong) NPBackgroundFillView *titlebarBacking;
 @property (nonatomic, strong) NPTabStrip *tabStrip;
 @property (nonatomic, strong) NSBox *tabSeparator;
 @property (nonatomic, strong) NSLayoutConstraint *tabStripHeight;
@@ -147,7 +177,7 @@ static NSDate *FileModificationDate(NSURL *url) {
 @property (nonatomic, strong) NSColor *customEditorBackground;
 @property (nonatomic, strong) NSColor *customEditorInk;
 @property (nonatomic, strong) NSColor *customEditorDisplayInk;
-@property (nonatomic) CGFloat customEditorTransparency;
+@property (nonatomic) CGFloat editorTransparency;
 @property (nonatomic) CGFloat editorTextSize;
 @property (nonatomic) BOOL markdownEnabled;
 @property (nonatomic) BOOL checkboxesEnabled;
@@ -434,13 +464,13 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     BOOL customTheme = [defaults boolForKey:NPCustomThemeEnabledDefaultsKey];
     NSColor *canvas = customTheme ? NPCustomThemeBackgroundColor(defaults) : nil;
     NSColor *ink = customTheme ? NPCustomThemeTextColor(defaults) : nil;
-    CGFloat transparency = customTheme ? NPCustomThemeTransparency(defaults) : 0;
+    CGFloat transparency = NPEditorTransparency(defaults);
     BOOL sameCanvas = self.customEditorBackground == canvas || [self.customEditorBackground isEqual:canvas];
     BOOL sameInk = self.customEditorInk == ink || [self.customEditorInk isEqual:ink];
-    if (!sameCanvas || !sameInk || self.customEditorTransparency != transparency) {
+    if (!sameCanvas || !sameInk || self.editorTransparency != transparency) {
         self.customEditorBackground = canvas;
         self.customEditorInk = ink;
-        self.customEditorTransparency = transparency;
+        self.editorTransparency = transparency;
         self.customEditorDisplayInk = ReadableThemeInk(ink, canvas, transparency);
     }
     self.editorTextSize = NPConstrainEditorTextSize([defaults doubleForKey:NPTextSizeDefaultsKey]);
@@ -508,21 +538,24 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 }
 
 - (void)applyEditorBackdrop {
-    BOOL translucent = self.customEditorTransparency > 0;
+    BOOL translucent = self.editorTransparency > 0;
     self.editorMatte.hidden = !translucent;
     self.editorTint.hidden = !translucent;
+    self.titlebarBacking.hidden = !translucent;
     if (translucent) {
-        self.editorTint.fillColor = [self.customEditorBackground colorWithAlphaComponent:1 - self.customEditorTransparency];
+        NSColor *canvas = self.customEditorBackground ?: [self editorBackground];
+        [self.editorTint setColor:canvas opacity:1 - self.editorTransparency];
     }
-    if (self.window.opaque == translucent) {
+    if (self.window.opaque == translucent || self.window.titlebarAppearsTransparent != translucent) {
         self.window.opaque = !translucent;
+        self.window.titlebarAppearsTransparent = translucent;
         self.window.backgroundColor = translucent ? NSColor.clearColor : NSColor.windowBackgroundColor;
     }
 }
 
 - (void)applyEditorPalette:(NSScrollView *)scroll ink:(NSColor *)ink {
-    BOOL translucent = self.customEditorTransparency > 0;
-    NSColor *background = self.customEditorBackground ?: [self editorBackground];
+    BOOL translucent = self.editorTransparency > 0;
+    NSColor *background = translucent ? NSColor.clearColor : (self.customEditorBackground ?: [self editorBackground]);
     NPLiveEditor *editor = (NPLiveEditor *)scroll.documentView;
     scroll.backgroundColor = background;
     scroll.drawsBackground = !translucent;
@@ -576,19 +609,32 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
 }
 
 - (void)makeWindow {
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 760, 530)
-                                             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                                       NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+    NSWindowStyleMask titledStyle = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+        NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    NSRect initialContent = NSMakeRect(0, 0, 760, 530);
+    NSRect initialFrame = [NSWindow frameRectForContentRect:initialContent styleMask:titledStyle];
+    // Extend only the opaque titlebar backing under the native title and window controls.
+    self.window = [[NSWindow alloc] initWithContentRect:initialContent
+                                             styleMask:titledStyle | NSWindowStyleMaskFullSizeContentView
                                                backing:NSBackingStoreBuffered defer:NO];
+    [self.window setFrame:initialFrame display:NO];
     self.window.title = @"Notepad";
     self.window.tabbingMode = NSWindowTabbingModeDisallowed;
     self.window.releasedWhenClosed = NO;
     self.window.delegate = self;
-    self.window.contentMinSize = NSMakeSize(330, 240);
+    NSRect minimumContent = NSMakeRect(0, 0, 330, 240);
+    self.window.minSize = [NSWindow frameRectForContentRect:minimumContent styleMask:titledStyle].size;
     [self.window center];
     [self.window setFrameAutosaveName:@"Notepad Window"];
 
     NSView *root = self.window.contentView;
+    NSLayoutGuide *contentLayout = self.window.contentLayoutGuide;
+    self.titlebarBacking = [[NPBackgroundFillView alloc] initWithFrame:NSZeroRect];
+    self.titlebarBacking.translatesAutoresizingMaskIntoConstraints = NO;
+    self.titlebarBacking.accessibilityElement = NO;
+    self.titlebarBacking.hidden = YES;
+    [self.titlebarBacking setColor:NSColor.windowBackgroundColor opacity:1];
+    [root addSubview:self.titlebarBacking];
     NSButton *add = IconButton(@"plus", @"New Tab (⌘T)", self, @selector(newTab:));
     NPTabStrip *strip = [[NPTabStrip alloc] initWithNewTabButton:add];
     __weak NPApp *app = self;
@@ -627,10 +673,7 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
     self.editorMatte.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     self.editorMatte.material = NSVisualEffectMaterialUnderWindowBackground;
     self.editorMatte.state = NSVisualEffectStateActive;
-    self.editorTint = [[NSBox alloc] initWithFrame:self.editorHost.bounds];
-    self.editorTint.boxType = NSBoxCustom;
-    self.editorTint.borderWidth = 0;
-    self.editorTint.contentViewMargins = NSZeroSize;
+    self.editorTint = [[NPBackgroundFillView alloc] initWithFrame:self.editorHost.bounds];
     for (NSView *surface in @[self.editorMatte, self.editorTint]) {
         surface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         surface.accessibilityElement = NO;
@@ -668,16 +711,20 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [strip.widthAnchor constraintLessThanOrEqualToAnchor:root.widthAnchor multiplier:0.34],
         [strip.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [separator.leadingAnchor constraintEqualToAnchor:strip.trailingAnchor],
-        [separator.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [separator.topAnchor constraintEqualToAnchor:contentLayout.topAnchor],
         [separator.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [separator.widthAnchor constraintEqualToConstant:1],
         [self.editorHost.leadingAnchor constraintEqualToAnchor:separator.trailingAnchor],
-        [self.editorHost.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [self.editorHost.topAnchor constraintEqualToAnchor:contentLayout.topAnchor],
     ];
 
     [NSLayoutConstraint activateConstraints:@[
+        [self.titlebarBacking.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [self.titlebarBacking.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [self.titlebarBacking.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [self.titlebarBacking.bottomAnchor constraintEqualToAnchor:contentLayout.topAnchor],
         [strip.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [strip.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [strip.topAnchor constraintEqualToAnchor:contentLayout.topAnchor],
         [background.leadingAnchor constraintEqualToAnchor:strip.leadingAnchor],
         [background.trailingAnchor constraintEqualToAnchor:strip.trailingAnchor],
         [background.topAnchor constraintEqualToAnchor:strip.topAnchor],
