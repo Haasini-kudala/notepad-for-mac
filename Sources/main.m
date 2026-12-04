@@ -652,11 +652,13 @@ static NSButton *IconButton(NSString *symbol, NSString *label, id target, SEL ac
         [self.editorHost.topAnchor constraintEqualToAnchor:separator.bottomAnchor],
     ];
 
-    NSLayoutConstraint *sidebarWidth = [strip.widthAnchor constraintEqualToConstant:176];
-    // Shrink the sidebar in narrow windows without changing the window size.
+    const CGFloat sidebarMaxWidth = 176;
+    NSLayoutConstraint *sidebarWidth = [strip.widthAnchor constraintEqualToConstant:sidebarMaxWidth];
+    // Keep the sidebar from growing to satisfy a preference in the adjacent content.
     sidebarWidth.priority = NSLayoutPriorityWindowSizeStayPut - 1;
     self.sidebarTabLayout = @[
         sidebarWidth,
+        [strip.widthAnchor constraintLessThanOrEqualToConstant:sidebarMaxWidth],
         [strip.widthAnchor constraintLessThanOrEqualToAnchor:root.widthAnchor multiplier:0.34],
         [strip.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [separator.leadingAnchor constraintEqualToAnchor:strip.trailingAnchor],

@@ -36,6 +36,7 @@ static void Expect(BOOL condition, NSString *message) {
 
 @interface NPSettingsViewController (TabSidebarTests)
 @property (nonatomic, readonly) NSPopUpButton *categoryPicker;
+@property (nonatomic, readonly) NSTableView *categoryList;
 @end
 
 @interface NPTabStrip (TabReorderingTests)
@@ -1171,10 +1172,22 @@ static void TestTabSidebarSettings(void) {
     __block NSUInteger changes = 0;
     NPSettingsViewController *settings = [[NPSettingsViewController alloc] initWithDefaults:defaults
         settingsChanged:^{ changes++; } wordWrapChanged:^(BOOL wrap) {}];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 900, 480)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.contentViewController = settings;
+    [window setContentSize:NSMakeSize(900, 480)];
     [settings refreshWithWordWrap:NO];
+    [window.contentView layoutSubtreeIfNeeded];
     NSPopUpButton *category = settings.categoryPicker;
-    [category selectItemWithTitle:@"Tabs & Drafts"];
-    [category sendAction:category.action to:category.target];
+    NSTableView *categoryList = settings.categoryList;
+    NSInteger tabsCategory = [category indexOfItemWithTitle:@"Tabs & Drafts"];
+    Expect(category.hidden && !categoryList.hiddenOrHasHiddenAncestor,
+           @"Wide Settings shows its category sidebar when tabs use the top bar.");
+    [categoryList selectRowIndexes:[NSIndexSet indexSetWithIndex:tabsCategory] byExtendingSelection:NO];
+    [settings focusSelectedCategory];
+    Expect(window.firstResponder == categoryList, @"Wide Settings focuses its category sidebar.");
     NSButton *sidebarSwitch = SettingsSwitchInView(settings.view, NPShowTabsInSidebarDefaultsKey);
     NSButton *alwaysShow = SettingsSwitchInView(settings.view, NPAlwaysShowTabsDefaultsKey);
     NSButton *reorder = SettingsSwitchInView(settings.view, NPDragToReorderTabsDefaultsKey);
@@ -1190,12 +1203,40 @@ static void TestTabSidebarSettings(void) {
     Expect(!alwaysShow.enabled && !reorder.enabled && [reopened boolForKey:NPAlwaysShowTabsDefaultsKey] &&
            [reopened boolForKey:NPDragToReorderTabsDefaultsKey],
            @"Sidebar mode disables top bar controls while keeping their preferences.");
+    [window.contentView layoutSubtreeIfNeeded];
+    Expect(!category.hidden && categoryList.hiddenOrHasHiddenAncestor,
+           @"Wide Settings uses its category picker beside the tab sidebar.");
+    // AppKit constrains the alignment rect, which can exclude the native bezel insets.
+    NSRect pickerAlignmentRect = [category alignmentRectForFrame:category.frame];
+    CGFloat pickerWidth = NSWidth(pickerAlignmentRect);
+    CGFloat pickerCenterOffset = fabs(NSMidX(pickerAlignmentRect) - NSMidX(category.superview.bounds));
+    Expect(pickerWidth > 0 && pickerWidth <= 552.5 && pickerCenterOffset < 1,
+           [NSString stringWithFormat:@"Wide Settings keeps its category picker centered and within the content width (width %.1f, offset %.1f).",
+            pickerWidth, pickerCenterOffset]);
+    Expect(category.indexOfSelectedItem == tabsCategory && window.firstResponder == category,
+           @"The category and keyboard focus follow the switch to the picker.");
+    [category selectItemWithTitle:@"Appearance"];
+    [category sendAction:category.action to:category.target];
+    Expect(SettingsSwitchInView(settings.view, NPCustomThemeEnabledDefaultsKey) != nil,
+           @"The picker opens other Settings categories in sidebar mode.");
+    [category selectItemAtIndex:tabsCategory];
+    [category sendAction:category.action to:category.target];
+
     sidebarSwitch.state = NSControlStateValueOff;
     [sidebarSwitch sendAction:sidebarSwitch.action to:sidebarSwitch.target];
     Expect(![reopened boolForKey:NPShowTabsInSidebarDefaultsKey] && changes == 2,
            @"Switching back to the top bar saves the restored setting.");
     Expect(alwaysShow.enabled && reorder.enabled && alwaysShow.state == NSControlStateValueOn &&
            reorder.state == NSControlStateValueOn, @"Returning to the top bar restores the saved controls.");
+    [window.contentView layoutSubtreeIfNeeded];
+    Expect(category.hidden && !categoryList.hiddenOrHasHiddenAncestor &&
+           categoryList.selectedRow == tabsCategory && window.firstResponder == categoryList,
+           @"Switching back to top tabs restores the category sidebar and focus.");
+    [window setContentSize:NSMakeSize(330, 240)];
+    [window.contentView layoutSubtreeIfNeeded];
+    Expect(!category.hidden && categoryList.hiddenOrHasHiddenAncestor && category.indexOfSelectedItem == tabsCategory,
+           @"Narrow Settings keeps the category picker with top tabs.");
+    [window close];
     [defaults removePersistentDomainForName:suite];
     puts("PASS tab sidebar settings");
 }

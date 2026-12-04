@@ -453,14 +453,17 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
         [self.detailHost.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [self.detailHost.topAnchor constraintEqualToAnchor:self.categoryPicker.bottomAnchor constant:4],
     ];
+    NSLayoutConstraint *preferredPickerWidth = [self.categoryPicker.widthAnchor constraintEqualToAnchor:root.widthAnchor constant:-40];
+    preferredPickerWidth.priority = NSLayoutPriorityWindowSizeStayPut - 1;
     [NSLayoutConstraint activateConstraints:@[
         [self.sidebar.topAnchor constraintEqualToAnchor:root.topAnchor],
         [self.sidebar.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [self.sidebar.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [self.sidebar.widthAnchor constraintEqualToConstant:196],
         [self.categoryPicker.topAnchor constraintEqualToAnchor:root.topAnchor constant:12],
-        [self.categoryPicker.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20],
-        [self.categoryPicker.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20],
+        [self.categoryPicker.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
+        [self.categoryPicker.widthAnchor constraintLessThanOrEqualToConstant:552],
+        preferredPickerWidth,
         [self.detailHost.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [self.detailHost.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
     ]];
@@ -472,7 +475,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 
 - (void)viewWillLayout {
     [super viewWillLayout];
-    BOOL compact = NSWidth(self.view.bounds) < 528;
+    BOOL compact = [self.defaults boolForKey:NPShowTabsInSidebarDefaultsKey] || NSWidth(self.view.bounds) < 528;
     if (compact == self.compact) return;
     NSWindow *window = self.view.window;
     BOOL categoryHasFocus = window.firstResponder == self.categoryList || window.firstResponder == self.categoryPicker;
@@ -791,6 +794,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
     [self refreshFontPicker];
 
     [self displayTextSize:NPConstrainEditorTextSize([self.defaults doubleForKey:NPTextSizeDefaultsKey])];
+    self.view.needsLayout = YES;
 }
 
 - (void)refreshFontPicker {
@@ -821,6 +825,7 @@ static void StyleSettingsCategory(NSTableCellView *cell, BOOL selected) {
 - (void)changeFeature:(NPSettingsToggle *)sender {
     [self.defaults setBool:sender.state == NSControlStateValueOn forKey:sender.identifier];
     [self updateFeatureAvailability];
+    if ([sender.identifier isEqualToString:NPShowTabsInSidebarDefaultsKey]) self.view.needsLayout = YES;
     self.settingsChanged();
 }
 
